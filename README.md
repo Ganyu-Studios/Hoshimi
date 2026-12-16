@@ -32,9 +32,9 @@
 ## ⚙️ Requirements
 
 - **Runtime** - atleast one of:
-  - [Node.js](https://nodejs.org) v22+
-  - [Bun](https://bun.com) v1.3+
-  - [Deno](https://deno.com) v2.5+ (unstable)
+    - [Node.js](https://nodejs.org) v22+
+    - [Bun](https://bun.com) v1.3+
+    - [Deno](https://deno.com) v2.5+ (unstable)
 
 ## 📦 Installation
 
@@ -228,12 +228,12 @@ A filter nobody declared takes `unknown`, so ad-hoc payloads keep working withou
 Hoshimi powers these bots:
 
 - **Official Bots**:
-  - **[Stelle](https://github.com/Ganyu-Studios/stelle-music)**: by [Ganyu Studios](https://github.com/Ganyu-Studios/stelle-music)
+    - **[Stelle](https://github.com/Ganyu-Studios/stelle-music)**: by [Ganyu Studios](https://github.com/Ganyu-Studios/stelle-music)
 
 - **Community Bots**:
-  - **[Miyu](https://ptb.discord.com/oauth2/authorize?client_id=1277180179273482280)**: by [Kenver](https://github.com/Kenver123)
-  - **[GoTTY](https://discord.com/oauth2/authorize?client_id=1352131392993230869)**: by [Void](https://github.com/voidemx)
-  - **[Flixo](https://discord.com/oauth2/authorize?client_id=1380994881731952741&permissions=7107797346413761&integration_type=0&scope=bot)**: by [Ansh](https://github.com/titanxdevz)
+    - **[Miyu](https://ptb.discord.com/oauth2/authorize?client_id=1277180179273482280)**: by [Kenver](https://github.com/Kenver123)
+    - **[GoTTY](https://discord.com/oauth2/authorize?client_id=1352131392993230869)**: by [Void](https://github.com/voidemx)
+    - **[Flixo](https://discord.com/oauth2/authorize?client_id=1380994881731952741&permissions=7107797346413761&integration_type=0&scope=bot)**: by [Ansh](https://github.com/titanxdevz)
 
 ## 📝 Additional Notes
 

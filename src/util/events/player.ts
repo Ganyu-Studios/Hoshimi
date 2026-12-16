@@ -21,14 +21,12 @@ import { isPlayerGone } from "../functions/utils";
 
 /**
  *
- * Record the current track in the history, newest first.
+ * Record a track in the history, newest first.
  * @param {PlayerStructure} this The player that emitted the event.
+ * @param {TrackStructure | null} track The track to record, read by the caller before it awaits anything.
  * @returns {Promise<void>}
  */
-async function addToHistory(this: PlayerStructure): Promise<void> {
-    // Read once: the socket runs a handler per message without waiting for the previous one, so another
-    // handler for this player can clear `queue.current` while this one waits on the storage below.
-    const track: TrackStructure | null = this.queue.current;
+async function addToHistory(this: PlayerStructure, track: TrackStructure | null): Promise<void> {
     if (!track) return;
 
     if (this.queue.history.some((x): boolean => x.info.identifier === track.info.identifier && x.info.title === track.info.title)) return;
@@ -52,7 +50,7 @@ async function addToHistory(this: PlayerStructure): Promise<void> {
  * @returns {Promise<void>} Yeah, this is something weird but it works.
  */
 async function onEnd(this: PlayerStructure): Promise<void> {
-    await addToHistory.call(this);
+    await addToHistory.call(this, this.queue.current);
 
     if (this.loop === LoopMode.Track && this.queue.current) await this.queue.unshift(this.queue.current);
     if (this.loop === LoopMode.Queue && this.queue.current) await this.queue.add(this.queue.current);
@@ -63,6 +61,44 @@ async function onEnd(this: PlayerStructure): Promise<void> {
     await this.queue.utils.save();
 
     return;
+}
+
+/**
+ *
+ * Whether a command took the player over while a handler was awaiting, logging the step it skips.
+ *
+ * Event handlers run one at a time, but the bot's commands do not wait for them: a `play()`, `stop()` or
+ * `destroy()` can land while a handler awaits the storage or the autoplay search. Read from the player's
+ * own state, so it holds for a subclass too: destroyed, another current track (a `play()`), or a stop
+ * waiting to be read. That stop is applied here, since its own TrackEnd may never come: the track had
+ * already ended when it was sent.
+ * @param {PlayerStructure} this The player that emitted the event.
+ * @param {TrackStructure | null} expected The track the handler expects to be current.
+ * @param {string} step What the handler would have done, for the debug line.
+ * @returns {Promise<boolean>} True when the handler has to step back.
+ */
+async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
+    if (this.destroyed || this.queue.current !== expected) {
+        this.manager.debug(
+            DebugLevels.Player,
+            `[Player] -> [Event] Skipped ${step}: a command took the player over for guild: ${this.guildId}`,
+        );
+        return true;
+    }
+
+    if (!(await this.data.get("internal_stopPlaying"))) return false;
+
+    await this.data.delete("internal_stopPlaying");
+
+    this.playing = false;
+    this.paused = false;
+    this.queue.current = null;
+
+    await this.queue.utils.save();
+
+    this.manager.debug(DebugLevels.Player, `[Player] -> [Event] Skipped ${step}: the player was stopped for guild: ${this.guildId}`);
+
+    return true;
 }
 
 /**
@@ -79,20 +115,21 @@ async function queueEnd(
     payload: TrackEndEvent | TrackStuckEvent | TrackExceptionEvent,
 ): Promise<void> {
     if (await this.data.get("internal_nodeChange")) return;
+    if (await isTakenOver.call(this, track, "the queue end")) return;
 
-    const isStopPlaying = await this.data.get("internal_stopPlaying");
-
-    await this.data.delete("internal_stopPlaying");
-
-    // Recorded before `current` is cleared below: the queue is over, so only the history applies here,
-    // never the loop modes, and doing it later found no current track and dropped the last one. A track
-    // ended by `stop()` is left out: `stop({ clearQueue: true })` has just emptied the history, and
-    // writing to it again would resurrect the stored queue it deleted.
-    if (!isStopPlaying) await addToHistory.call(this);
-
+    // The queue is over: the playing state goes first, before any other await. Anything that runs while
+    // this handler waits on the storage (another event, a command) then sees an ended player instead of
+    // one still holding the track that just finished.
     this.playing = false;
     this.paused = false;
     this.queue.current = null;
+
+    // Only the history applies here, never the loop modes: the queue is over. A track ended by `stop()`
+    // never gets here, trackEnd handles it.
+    await addToHistory.call(this, track);
+
+    // A /play during the save started a new song: the queue did not end after all.
+    if (await isTakenOver.call(this, null, "the autoplay and the queue end")) return;
 
     // Autoplay enablement is the caller's decision, not the function's: gating here means a custom
     // autoplayFn no longer has to re-implement the check, and the built-in isn't called (nor logged
@@ -111,6 +148,10 @@ async function queueEnd(
         // and with a single seeded track the second shift hits an empty queue and crashes in build().
         // So go straight to play(), which advances exactly once.
         if (this.queue.size > 0) {
+            // The search takes a while: a song played meanwhile stays current, and the recommendations stay
+            // queued after it. After a stop or a destroy(), nothing plays.
+            if (await isTakenOver.call(this, null, "the autoplay")) return;
+
             if (payload.type === PlayerEventType.TrackEnd) this.manager.emit(EventNames.TrackEnd, this, track, payload);
 
             this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Track(s) queued from autoplay function.");
@@ -122,6 +163,8 @@ async function queueEnd(
     // Persists the cleared current track. The history was already recorded above, and with no current
     // track `onEnd` had nothing left to do but this save.
     await this.queue.utils.save();
+
+    if (await isTakenOver.call(this, null, "the queue end")) return;
 
     this.manager.emit(EventNames.QueueEnd, this, this.queue);
     this.manager.debug(DebugLevels.Player, "[Player] -> [Queue] The queue has ended.");
@@ -172,6 +215,29 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
+    // Playback was stopped by stop(): nothing advances, not the queue, the loop or the autoplay, and the
+    // queue is kept for a later play(). Checked before anything else can return, so the flag is always
+    // cleared by the end it was set for.
+    if (await this.data.get("internal_stopPlaying")) {
+        await this.data.delete("internal_stopPlaying");
+
+        const stopped: TrackStructure | null = this.queue.current;
+
+        // With a play() between the stop and this end, the new track is current: it is left alone.
+        if (!stopped || (payload.track?.encoded && payload.track.encoded !== stopped.encoded)) return;
+
+        this.playing = false;
+        this.paused = false;
+        this.queue.current = null;
+
+        await this.queue.utils.save();
+
+        this.manager.emit(EventNames.TrackEnd, this, stopped, payload);
+        this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${stopped.info.title} was stopped.`);
+
+        return;
+    }
+
     // Just use queue.current - it should be correct now because trackStart handles sync
     const current: TrackStructure | null = this.queue.current;
 
@@ -184,9 +250,14 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
-    const isStopPlaying = await this.data.get("internal_stopPlaying");
+    // The end of a track that is no longer the current one was already handled: the node reported it
+    // twice, or a stuck handler ended it first. Handling it again ran a second queueEnd.
+    if (!current || (payload.track?.encoded && payload.track.encoded !== current.encoded)) {
+        this.manager.debug(DebugLevels.Player, `[Player] -> [End] Ignoring the end of a track that is no longer current: ${this.guildId}`);
+        return;
+    }
 
-    if (!this.queue.size && (this.loop === LoopMode.Off || isStopPlaying)) return queueEnd.call(this, current, payload);
+    if (!this.queue.size && this.loop === LoopMode.Off) return queueEnd.call(this, current, payload);
 
     const reasons: TrackEndReason[] = [TrackEndReason.LoadFailed, TrackEndReason.Cleanup];
     if (reasons.includes(payload.reason)) {
@@ -197,7 +268,9 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         this.manager.emit(EventNames.TrackEnd, this, current, payload);
         this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
 
-        if (this.queue.current) await this.play({ noReplace: true });
+        if (await isTakenOver.call(this, current, "the next track")) return;
+
+        await this.play({ noReplace: true });
 
         return;
     }
@@ -209,7 +282,9 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
     this.manager.emit(EventNames.TrackEnd, this, current, payload);
     this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
 
-    if (this.queue.current) await this.play({ noReplace: true });
+    if (await isTakenOver.call(this, current, "the next track")) return;
+
+    await this.play({ noReplace: true });
 
     return;
 }

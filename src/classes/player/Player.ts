@@ -349,6 +349,10 @@ export class Player {
     public async play(options: Partial<PlayOptions> = {}): Promise<void> {
         if (typeof options !== "object") throw new PlayerError("The play options must be an object.");
 
+        // A new playback supersedes a stop still waiting to be read, so a stop never outlives the track it
+        // was meant for.
+        await this.data.delete("internal_stopPlaying");
+
         let track: TrackResolvableStructure | AnyLavalinkTrack | null;
 
         if (options.track) track = options.track;
@@ -395,6 +399,9 @@ export class Player {
 
     /**
      * Stop the player from playing.
+     * @description Without destroying, the current track stops and nothing else starts: not the next track,
+     * the loop or the autoplay. The queue is kept unless `clearQueue` is set, so `play()` resumes from the
+     * next track. To move on to the next track instead, use {@link Player.skip}.
      * @param {Partial<StopOptions>} [options] The options for stopping the player.
      * @returns {Promise<void>}
      * @example
@@ -402,6 +409,9 @@ export class Player {
      * // Stop and destroy the player (default)
      * const player = manager.getPlayer("guildId");
      * await player.stop();
+     *
+     * // Stop without destroying, keeping the queue for a later play()
+     * await player.stop({ destroy: false });
      *
      * // Stop without destroying, only clear queue
      * await player.stop({ destroy: false, clearQueue: true });
@@ -415,8 +425,11 @@ export class Player {
 
         if (clearQueue) await this.queue.clear();
 
-        await this.node.stopPlayer(this.guildId);
+        // Set before the request: the node can report the TrackEnd while it is still answering. Also set with
+        // nothing playing, since a handler still ending the previous track (the autoplay search, a save)
+        // reads it before it plays anything. Whatever reads it clears it, and so does the next play().
         await this.data.set("internal_stopPlaying", true);
+        await this.node.stopPlayer(this.guildId);
 
         if (destroy) await this.destroy({ reason: DestroyReasons.Stop });
         if (leaveVoice) await this.voice.disconnect();
@@ -726,6 +739,15 @@ export class Player {
      * ```
      */
     public async updatePlayer(data: NonGuildUpdatePlayerInfo): Promise<LavalinkPlayer | null> {
+        // An update for a destroyed player would create it again on the node, where nothing removes it.
+        if (this.destroyed) {
+            this.manager.debug(
+                DebugLevels.Player,
+                `[Player] -> [Update] Skipped the update of a destroyed player for guild: ${this.guildId}`,
+            );
+            return null;
+        }
+
         return this.node.updatePlayer({
             guildId: this.guildId,
             ...data,
