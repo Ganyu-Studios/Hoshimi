@@ -5,7 +5,7 @@
     "main": "./dist/index.cjs",
     "module": "./dist/index.mjs",
     "types": "./dist/index.d.cts",
-    "packageManager": "pnpm@12.21.0",
+    "packageManager": "pnpm@12.29.0+sha512.deae9ae2928a517c74b622f46829a861265c024d8a26f0900d551a894f026951b8c3a8bfa09cccda152d354adae29fdea33667f67ad6b19c079450a5239a2871",
     "exports": {
         ".": {
             "types": "./dist/index.d.cts",
@@ -48,17 +48,17 @@
     "author": "Ganyu Studios",
     "license": "MIT",
     "devDependencies": {
-        "@biomejs/biome": "^2.6.8",
-        "@types/node": "^26.6.6",
+        "@biomejs/biome": "^2.6.11",
+        "@types/node": "^26.6.12",
         "@types/ws": "^8.18.2",
         "husky": "^9.1.7",
-        "lint-staged": "^17.6.1",
-        "tsdown": "^0.23.7",
-        "tsx": "^4.23.15",
+        "lint-staged": "^17.7.0",
+        "tsdown": "^0.23.10",
+        "tsx": "^4.23.16",
         "typescript": "^7.0.2",
-        "vitest": "^5.1.1"
+        "vitest": "^5.1.2"
     },
     "dependencies": {
-        "ws": "^8.23.0"
+        "ws": "^8.23.2"
     }
 }
