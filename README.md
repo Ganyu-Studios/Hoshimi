@@ -145,6 +145,19 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+### Skipping sponsors
+
+With the [SponsorBlock plugin](https://github.com/topi314/Sponsorblock-Plugin) on the node, choose what to
+skip and listen to `segmentsLoaded`, `segmentSkipped`, `chaptersLoaded` and `chapterStarted`:
+
+```typescript
+await player.sponsorBlock.set(["sponsor", "selfpromo"]);
+
+hoshimi.on("segmentSkipped", (player, track, { segment }) => console.log("Skipped", segment.category));
+```
+
+The node keeps the categories, so set them again after moving the player.
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,
