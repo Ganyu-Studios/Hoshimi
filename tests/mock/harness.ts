@@ -1,13 +1,10 @@
 import { Hoshimi } from "../../src/classes/Hoshimi";
 import { EventNames, type HoshimiEvents, type HoshimiOptions } from "../../src/types/Manager";
-import { type PlayerStructure, Structures, type TrackStructure } from "../../src/types/Structures";
-import { createMockTrackData } from "../helpers";
+import type { PlayerStructure } from "../../src/types/Structures";
+import { titles, track } from "../helpers";
 import { startMockLavalink } from "./server";
 
-export const track = (id: string): TrackStructure =>
-    Structures.Track(createMockTrackData({ encoded: `enc-${id}`, info: { identifier: id, title: id } }), {});
-
-export const titles = (player: PlayerStructure): string[] => player.queue.tracks.map((t) => t.info.title);
+export { titles, track };
 
 /** Wait until a condition holds, checking after each turn of the event loop. */
 export async function until(condition: () => unknown, timeout = 5_000): Promise<void> {
@@ -55,7 +52,7 @@ export async function connect(amount = 1, options: Partial<HoshimiOptions> = {},
         await player.connect();
         player.voice.patch({ endpoint: "endpoint", sessionId: "session", token: "token", channelId: "voice-1" });
         if (queued.length) {
-            await player.queue.add(queued.map(track));
+            await player.queue.add(queued.map((id) => track(id)));
             await player.play();
         }
         return player;

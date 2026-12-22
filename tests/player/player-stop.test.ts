@@ -1,242 +1,225 @@
 import { describe, expect, it, vi } from "vitest";
+import { PlayerError } from "../../src/classes/Errors";
 import { EventNames } from "../../src/types/Manager";
 import { State } from "../../src/types/Node";
-import { LoopMode, PlayerEventType, type TrackEndEvent, TrackEndReason } from "../../src/types/Player";
-import { Structures } from "../../src/types/Structures";
-import { trackEnd } from "../../src/util/events/player";
-import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
+import { LoopMode, TrackEndReason } from "../../src/types/Player";
+import { setupPlayer, titles, track } from "../helpers";
 
-const track = (id: string) =>
-    Structures.Track(createMockTrackData({ encoded: `enc-${id}`, info: { identifier: id, title: id } }) as never, {});
-
-const endOf = (t: { encoded: string }, reason: TrackEndReason = TrackEndReason.Stopped) =>
-    ({ type: PlayerEventType.TrackEnd, reason, track: { encoded: t.encoded } }) as unknown as TrackEndEvent;
-
-function setup(overrides?: Record<string, unknown>) {
-    const manager = createRealManager(overrides as never);
-    const node = createRealNode(manager);
-    const player = createRealPlayer(manager);
-
-    // The node answers the stop request, so a TrackEnd follows it.
-    vi.mocked(node.stopPlayer).mockResolvedValue({} as never);
-    vi.spyOn(player, "updatePlayer").mockResolvedValue(null);
-    const play = vi.spyOn(player, "play");
-
-    const A = track("A");
-    const B = track("B");
-    player.queue.current = A;
-    player.queue.tracks = [B];
-    player.playing = true;
-
-    const ended = vi.fn();
-    const queueEnd = vi.fn();
-    manager.on(EventNames.TrackEnd, ended);
-    manager.on(EventNames.QueueEnd, queueEnd);
-
-    return { manager, node, player, play, A, B, ended, queueEnd };
-}
+const { Finished, Stopped } = TrackEndReason;
 
 describe("stop({ destroy: false })", () => {
     it("stops the track and keeps the queue instead of playing the next one", async () => {
-        const { player, play, A, ended, queueEnd } = setup();
-
+        const { player, A, listen, end } = setupPlayer();
+        const [ended, queueEnd] = [listen(EventNames.TrackEnd), listen(EventNames.QueueEnd)];
+        const play = vi.spyOn(player, "play");
         await player.stop({ destroy: false });
-        await trackEnd.call(player, endOf(A));
+        await end(A, Stopped);
 
         expect(play).not.toHaveBeenCalled();
         expect(player.queue.current).toBeNull();
         expect(player.playing).toBe(false);
-        expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual(["B"]);
+        expect(titles(player)).toEqual(["B"]);
         expect(ended).toHaveBeenCalledWith(player, A, expect.anything());
         expect(queueEnd).not.toHaveBeenCalled();
-        expect(await player.data.get("internal_stopPlaying")).toBeUndefined();
-    });
-
-    it("does not leave the flag behind for a later natural end", async () => {
-        const { player, A } = setup();
-
-        await player.stop({ destroy: false });
-        await trackEnd.call(player, endOf(A));
-
-        const C = track("C");
-        player.queue.tracks = [];
-        player.queue.current = C;
-
-        await trackEnd.call(player, endOf(C, TrackEndReason.Finished));
-
-        expect(player.queue.history.map((t) => t.info.identifier)).toContain("C");
     });
 
     it("does not run the autoplay when the last track is stopped", async () => {
         const autoplayFn = vi.fn();
-        const { player, A, queueEnd } = setup({ queueOptions: { autoPlay: true, autoplayFn } });
+        const { player, A, listen, end } = setupPlayer({ queueOptions: { autoPlay: true, autoplayFn } });
+        const queueEnd = listen(EventNames.QueueEnd);
         player.queue.tracks = [];
-
         await player.stop({ destroy: false });
-        await trackEnd.call(player, endOf(A));
+        await end(A, Stopped);
 
         expect(autoplayFn).not.toHaveBeenCalled();
         expect(queueEnd).not.toHaveBeenCalled();
         expect(player.queue.current).toBeNull();
     });
 
-    it("catches a TrackEnd the node reports while the stop request is still in flight", async () => {
-        const { node, player, play, A } = setup();
+    it("also stops when the end arrives before the answer of the request", async () => {
+        const { node, player, A, end } = setupPlayer();
+        const play = vi.spyOn(player, "play");
         vi.mocked(node.stopPlayer).mockImplementationOnce(async () => {
-            await trackEnd.call(player, endOf(A));
+            await end(A, Stopped);
             return {} as never;
         });
-
         await player.stop({ destroy: false });
 
         expect(play).not.toHaveBeenCalled();
         expect(player.queue.current).toBeNull();
-        expect(await player.data.get("internal_stopPlaying")).toBeUndefined();
     });
 
-    it("leaves a track played right after the stop alone", async () => {
-        const { player, A, B } = setup();
-
+    it("leaves a track played right after it alone", async () => {
+        const { player, A, B, end } = setupPlayer();
         await player.stop({ destroy: false });
-        player.queue.current = B; // play() ran before the stop's TrackEnd arrived
-
-        await trackEnd.call(player, endOf(A));
+        player.queue.current = B; // play() ran before the end of the stopped track arrived
+        await end(A, Stopped);
 
         expect(player.queue.current).toBe(B);
         expect(await player.data.get("internal_stopPlaying")).toBeUndefined();
     });
 
-    it("does not outlive the next play() when no TrackEnd reads it", async () => {
-        const { player, B } = setup();
-        player.queue.current = null; // nothing playing: no TrackEnd follows the stop
-
-        await player.stop({ destroy: false });
+    // Otherwise the end of a later track is taken for this stop, and the queue does not go on.
+    it.each([
+        [
+            "its end was handled",
+            async ({ player, A, end }: ReturnType<typeof setupPlayer>) => {
+                await player.stop({ destroy: false });
+                await end(A, Stopped);
+            },
+        ],
+        [
+            "nothing was playing",
+            async ({ player }: ReturnType<typeof setupPlayer>) => {
+                player.queue.current = null;
+                await player.stop({ destroy: false });
+            },
+        ],
+        [
+            "its request failed",
+            async ({ node, player }: ReturnType<typeof setupPlayer>) => {
+                vi.mocked(node.stopPlayer).mockRejectedValueOnce(new Error("node down"));
+                await expect(player.stop({ destroy: false })).rejects.toThrow("node down");
+            },
+        ],
+    ])("is forgotten by the next play() after %s", async (_, stop) => {
+        const context = setupPlayer();
+        const { player, B, end } = context;
+        await stop(context);
         await player.play();
-
-        expect(await player.data.get("internal_stopPlaying")).toBeUndefined();
         expect(player.queue.current).toBe(B);
 
-        // The track the play() started ends normally later: it is not taken for a stop.
-        await trackEnd.call(player, endOf(B, TrackEndReason.Finished));
-
-        expect(player.queue.history.map((t) => t.info.identifier)).toContain("B");
-    });
-
-    it("does not outlive the next play() when the stop request fails", async () => {
-        const { node, player } = setup();
-        vi.mocked(node.stopPlayer).mockRejectedValueOnce(new Error("node down"));
-
-        await expect(player.stop({ destroy: false })).rejects.toThrow("node down");
-        await player.play();
-
-        expect(await player.data.get("internal_stopPlaying")).toBeUndefined();
+        await end(B, Finished);
+        expect(titles(player.queue.history)).toContain("B");
     });
 });
 
 describe("skip", () => {
-    it("still plays the next track, since it stops without the flag", async () => {
-        const { player, play, A } = setup();
-
+    it.each([
+        ["without a loop", LoopMode.Off, []],
+        ["with the track loop, which it keeps", LoopMode.Track, []],
+        ["with the queue loop, which queues the skipped one again", LoopMode.Queue, ["A"]],
+    ])("plays the next track %s", async (_, loop, queued) => {
+        const { player, A, B, end } = setupPlayer();
+        const play = vi.spyOn(player, "play");
+        player.setLoop(loop);
         await player.skip();
-        await trackEnd.call(player, endOf(A));
+        await end(A, Stopped);
 
         expect(play).toHaveBeenCalledOnce();
-        expect(player.queue.current?.info.identifier).toBe("B");
-    });
-
-    it("plays the next track and keeps the mode with the track loop", async () => {
-        const { player, A, B } = setup();
-        player.setLoop(LoopMode.Track);
-
-        await player.skip();
-        await trackEnd.call(player, endOf(A));
-
         expect(player.queue.current).toBe(B);
-        expect(player.queue.tracks).toEqual([]);
-        expect(player.loop).toBe(LoopMode.Track);
+        expect(titles(player)).toEqual(queued);
+        expect(player.loop).toBe(loop);
     });
 
-    it("repeats the next track when it ends naturally with the track loop", async () => {
-        const { player, A, B } = setup();
-        player.setLoop(LoopMode.Track);
+    it("jumps to the given position, and refuses one that does not exist", async () => {
+        const { player, A, end } = setupPlayer();
+        player.queue.tracks = ["B", "C", "D"].map((id) => track(id));
 
+        await expect(player.skip({ to: 4 })).rejects.toThrow(PlayerError);
+        await expect(player.skip({ to: -1 })).rejects.toThrow(PlayerError);
+        await player.skip({ to: 2 });
+        await end(A, Stopped);
+
+        expect(player.queue.current?.info.title).toBe("C");
+        expect(titles(player)).toEqual(["D"]);
+    });
+
+    it("refuses an empty queue unless throwError is false", async () => {
+        const { node, player } = setupPlayer();
+        Object.assign(player.queue, { current: null, tracks: [] });
+        player.playing = false;
+
+        await expect(player.skip()).rejects.toThrow(PlayerError);
+        await player.skip({ throwError: false });
+        expect(node.stopPlayer).not.toHaveBeenCalled();
+    });
+
+    it("plays the next track right away when nothing is playing", async () => {
+        const { node, player, B } = setupPlayer();
+        Object.assign(player, { playing: false });
+        player.queue.current = null;
         await player.skip();
-        await trackEnd.call(player, endOf(A));
-        await trackEnd.call(player, endOf(B, TrackEndReason.Finished));
 
+        expect(node.stopPlayer).not.toHaveBeenCalled();
         expect(player.queue.current).toBe(B);
     });
 
-    it("keeps repeating the track when the skip request fails", async () => {
-        const { node, player, A, B } = setup();
-        player.setLoop(LoopMode.Track);
-        vi.mocked(node.stopPlayer).mockRejectedValueOnce(new Error("node down"));
+    it("stops the track first when it is paused", async () => {
+        const { node, player } = setupPlayer();
+        const play = vi.spyOn(player, "play");
+        Object.assign(player, { playing: false, paused: true });
+        await player.skip();
 
-        await expect(player.skip()).rejects.toThrow("node down");
-        await trackEnd.call(player, endOf(A, TrackEndReason.Finished));
-
-        expect(player.queue.current).toBe(A);
-        expect(player.queue.tracks).toEqual([B]);
+        expect(node.stopPlayer).toHaveBeenCalledOnce();
+        expect(play).not.toHaveBeenCalled();
     });
 
     it("ends the queue when the last track is skipped with the track loop", async () => {
-        const { player, A, queueEnd } = setup();
+        const { player, A, listen, end } = setupPlayer();
+        const queueEnd = listen(EventNames.QueueEnd);
         player.queue.tracks = [];
         player.setLoop(LoopMode.Track);
-
         await player.skip({ throwError: false });
-        await trackEnd.call(player, endOf(A));
+        await end(A, Stopped);
 
         expect(player.queue.current).toBeNull();
         expect(queueEnd).toHaveBeenCalledOnce();
     });
 
-    it("plays nothing when the player is destroyed during the skip", async () => {
-        const { node, player, play, A } = setup();
+    it("repeats the next track when it ends with the track loop", async () => {
+        const { player, A, B, end } = setupPlayer();
+        player.setLoop(LoopMode.Track);
+        await player.skip();
+        await end(A, Stopped);
+        await end(B, Finished);
+
+        expect(player.queue.current).toBe(B);
+    });
+
+    it("keeps repeating the track when its request fails", async () => {
+        const { node, player, A, end } = setupPlayer();
+        player.setLoop(LoopMode.Track);
+        vi.mocked(node.stopPlayer).mockRejectedValueOnce(new Error("node down"));
+        await expect(player.skip()).rejects.toThrow("node down");
+        await end(A, Finished);
+
+        expect(player.queue.current).toBe(A);
+        expect(titles(player)).toEqual(["B"]);
+    });
+
+    it("plays nothing when the player is destroyed meanwhile", async () => {
+        const { node, player, A, end } = setupPlayer();
+        const play = vi.spyOn(player, "play");
         vi.mocked(node.stopPlayer).mockImplementationOnce(async () => {
             await player.destroy();
             return null;
         });
-
         await player.skip();
-        await trackEnd.call(player, endOf(A));
+        await end(A, Stopped);
 
         expect(play).not.toHaveBeenCalled();
     });
 
-    it("advances once when two skips overlap with the track loop", async () => {
-        const { player, A, B } = setup();
+    it("advances once when two overlap with the track loop", async () => {
+        const { player, A, B, end } = setupPlayer();
         player.setLoop(LoopMode.Track);
-        const C = track("C");
-        player.queue.tracks = [B, C];
-
+        await player.queue.add(track("C"));
         await Promise.all([player.skip(), player.skip()]);
-        await trackEnd.call(player, endOf(A));
-        await trackEnd.call(player, endOf(A));
+        await end(A, Stopped);
+        await end(A, Stopped);
 
         expect(player.queue.current).toBe(B);
-        expect(player.queue.tracks).toEqual([C]);
+        expect(titles(player)).toEqual(["C"]);
     });
 
-    it("keeps the current track and the queue when the node is disconnected", async () => {
-        const { node, player, A, B } = setup();
+    it("changes nothing while the node is disconnected", async () => {
+        const { node, player, A } = setupPlayer();
         vi.mocked(node.stopPlayer).mockRestore();
         node.state = State.Idle;
-
         await player.skip();
 
         expect(player.queue.current).toBe(A);
-        expect(player.queue.tracks).toEqual([B]);
-    });
-
-    it("adds the skipped track back to the end with the queue loop", async () => {
-        const { player, A, B } = setup();
-        player.setLoop(LoopMode.Queue);
-
-        await player.skip();
-        await trackEnd.call(player, endOf(A));
-
-        expect(player.queue.current).toBe(B);
-        expect(player.queue.tracks).toEqual([A]);
+        expect(titles(player)).toEqual(["B"]);
     });
 });

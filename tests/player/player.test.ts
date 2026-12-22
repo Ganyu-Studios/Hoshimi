@@ -1,173 +1,208 @@
-import { describe, expect, it, vi } from "vitest";
-import { Hoshimi } from "../../src";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PlayerError } from "../../src/classes/Errors";
-import { PlayerMemoryStorage } from "../../src/classes/storage/PlayerMemory";
-import { State } from "../../src/types/Node";
-import { LoopMode } from "../../src/types/Player";
-import { Structures } from "../../src/types/Structures";
-import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
+import { EventNames } from "../../src/types/Manager";
+import { LoopMode, PlayerEventType } from "../../src/types/Player";
+import { onMessage } from "../../src/util/events/websocket";
+import { createMockTrackData, createRealManager, createRealNode, createRealPlayer, setupPlayer, track } from "../helpers";
+
+afterEach(() => vi.useRealTimers());
 
 describe("Player", () => {
-    it("validates loop mode and basic play state", () => {
+    it("starts idle", () => {
         const manager = createRealManager();
-        const player = createRealPlayer(manager);
+        createRealNode(manager);
 
-        expect(player.isPlaying()).toBe(false);
+        expect(createRealPlayer(manager).isIdle()).toBe(true);
+    });
 
-        player.playing = true;
+    it("knows whether it is playing, paused or idle", () => {
+        const { player } = setupPlayer();
+        const state = () => [player.isPlaying(), player.isPaused(), player.isIdle()];
+
+        expect(state()).toEqual([true, false, false]);
+        Object.assign(player, { playing: false, paused: true });
+        expect(state()).toEqual([false, true, false]);
         player.paused = false;
-        expect(player.isPlaying()).toBe(true);
+        expect(state()).toEqual([false, false, true]);
+    });
 
+    it("setLoop refuses an unknown mode", () => {
+        const { player } = setupPlayer();
+
+        expect(player.setLoop(LoopMode.Queue).loop).toBe(LoopMode.Queue);
         expect(() => player.setLoop(999 as never)).toThrow(PlayerError);
-
-        player.setLoop(LoopMode.Queue);
-        expect(player.loop).toBe(LoopMode.Queue);
     });
 
-    it("setPaused freezes the position where it is and resumes from there", async () => {
+    it("setPaused stops the position where it is and goes on from there", async () => {
         vi.useFakeTimers();
+        const { player, A, listen } = setupPlayer();
+        const [paused, resumed] = [listen(EventNames.PlayerPaused), listen(EventNames.PlayerResumed)];
+        Object.assign(player, { lastPosition: 10_000, lastPositionUpdate: Date.now() });
+        vi.advanceTimersByTime(3_000);
 
-        try {
-            const manager = createRealManager();
-            const player = createRealPlayer(manager);
-            vi.spyOn(player, "updatePlayer").mockResolvedValue(null);
+        await player.setPaused(true);
+        vi.advanceTimersByTime(5_000);
+        expect(player.position).toBe(13_000);
 
-            player.lastPosition = 10_000;
-            player.lastPositionUpdate = Date.now();
-            vi.advanceTimersByTime(3_000);
-
-            await player.setPaused(true);
-            expect(player.position).toBe(13_000);
-
-            vi.advanceTimersByTime(5_000);
-            expect(player.position).toBe(13_000);
-
-            await player.setPaused(false);
-            vi.advanceTimersByTime(1_000);
-            expect(player.position).toBe(14_000);
-        } finally {
-            vi.useRealTimers();
-        }
+        await player.setPaused(false);
+        vi.advanceTimersByTime(1_000);
+        expect(player.position).toBe(14_000);
+        expect([paused.mock.calls, resumed.mock.calls]).toEqual([[[player, A]], [[player, A]]]);
     });
 
-    it("seek and setVolume throw on invalid input", async () => {
-        const manager = createRealManager();
-        const player = createRealPlayer(manager);
-        player.queue.current = { info: { length: 10000 } } as never;
+    it.each([
+        [60_000, 60_000],
+        [-5, 0],
+        [999_999, 180_000],
+    ])("seek to %i goes to %i", async (position, expected) => {
+        const { node, player } = setupPlayer();
+        await player.seek(position);
 
-        await expect(player.seek(NaN)).rejects.toThrow(PlayerError);
-        await expect(player.setVolume(NaN)).rejects.toThrow(PlayerError);
+        expect(node.updatePlayer).toHaveBeenCalledExactlyOnceWith({ guildId: "guild-1", playerOptions: { position: expected } });
+        expect(player.lastPosition).toBe(expected);
     });
 
-    it("play keeps noReplace out of the player body and sends it as the option", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const track = Structures.Track(createMockTrackData() as never, {});
+    it.each([
+        [50.4, 50],
+        [5_000, 1_000],
+    ])("setVolume to %f sets %i", async (volume, expected) => {
+        const { node, player } = setupPlayer();
+        await player.setVolume(volume);
 
-        await player.play({ track, noReplace: true, paused: true });
-
-        const data = vi.mocked(node.updatePlayer).mock.lastCall?.[0];
-        expect(data?.noReplace).toBe(true);
-        expect(data?.playerOptions).not.toHaveProperty("noReplace");
-        expect(data?.playerOptions).toMatchObject({ paused: true, position: 0, track: { encoded: track.encoded } });
+        expect(node.updatePlayer).toHaveBeenCalledExactlyOnceWith({ guildId: "guild-1", playerOptions: { volume: expected } });
+        expect(player.volume).toBe(expected);
     });
 
-    it("skip throws on an empty queue, or resolves when throwError is false", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager);
-        const player = createRealPlayer(manager);
+    it("refuses values that are not a number, and a seek without a track", async () => {
+        const { player } = setupPlayer();
 
-        await expect(player.skip()).rejects.toThrow(PlayerError);
-
-        await expect(player.skip({ throwError: false })).resolves.toBeUndefined();
-        expect(node.stopPlayer).not.toHaveBeenCalled();
+        await expect(player.seek(Number.NaN)).rejects.toThrow(PlayerError);
+        await expect(player.setVolume(Number.NaN)).rejects.toThrow(PlayerError);
+        await expect(player.setVolume(-1)).rejects.toThrow(PlayerError);
+        player.queue.current = null;
+        await expect(player.seek(1)).rejects.toThrow("No track");
     });
 
-    it("skip stops playback when a track is playing", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager);
-        const player = createRealPlayer(manager);
+    it("play sends noReplace as an option of the request, not as one of the player", async () => {
+        const { node, player } = setupPlayer();
+        const { encoded, userData } = track("T");
+        await player.play({ track: track("T"), noReplace: true, paused: true });
 
-        player.playing = true;
-        player.paused = false;
-
-        await player.skip({ throwError: false });
-
-        expect(node.stopPlayer).toHaveBeenCalledWith(player.guildId);
+        expect(node.updatePlayer).toHaveBeenCalledExactlyOnceWith({
+            guildId: "guild-1",
+            noReplace: true,
+            playerOptions: { paused: true, position: 0, track: { encoded, userData: { ...userData, requester: {} } } },
+        });
     });
 
-    it("move throws when target node is missing", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-
-        vi.spyOn(manager.nodeManager, "get").mockReturnValue(undefined);
-
-        const player = createRealPlayer(manager);
-
-        await expect(player.move("missing-node")).rejects.toThrow(PlayerError);
-    });
-
-    it("search delegates to manager.search", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-
-        const searchSpy = vi.spyOn(manager, "search").mockResolvedValue({
-            loadType: 0,
-            tracks: [],
-            playlist: null,
-            exception: null,
-            pluginInfo: null,
-        } as never);
-
-        const player = createRealPlayer(manager);
-
+    it("searches on its own node", async () => {
+        const { manager, node, player } = setupPlayer();
+        const search = vi.spyOn(manager, "search");
         await player.search({ query: "hello", requester: {} });
 
-        expect(searchSpy).toHaveBeenCalledWith({ query: "hello", node: player.node, requester: {} });
+        expect(search).toHaveBeenCalledWith({ query: "hello", node, requester: {} });
     });
 
-    it("data is isolated between players and destroyed on destroy", async () => {
-        const manager = new Hoshimi({
-            nodes: [{ host: "localhost", port: 2333, password: "pass", id: "node-1", retryAmount: 0 }],
-            sendPayload: vi.fn(),
-        } as never);
+    it("has data of its own", async () => {
+        const { manager, player } = setupPlayer();
+        await player.data.set("key", "value");
 
-        const nodeMock = {
-            id: "node-1",
-            state: State.Connected,
-            breaker: { isOpen: false },
-            options: { host: "localhost", port: 2333, password: "pass" },
-            destroyPlayer: vi.fn().mockResolvedValue(undefined),
-            stopPlayer: vi.fn().mockResolvedValue(null),
-            rest: {
-                request: vi.fn().mockResolvedValue(null),
-                updatePlayer: vi.fn().mockResolvedValue(null),
-                destroyPlayer: vi.fn().mockResolvedValue(undefined),
-                stopPlayer: vi.fn().mockResolvedValue(null),
-                getPlayers: vi.fn().mockResolvedValue([]),
-                updateSession: vi.fn().mockResolvedValue(null),
-            },
-            decode: { single: vi.fn() },
-            disconnect: vi.fn(),
-        };
-        manager.nodeManager.nodes.set("node-1", nodeMock as never);
+        expect(await player.data.get("key")).toBe("value");
+        expect(await createRealPlayer(manager, { guildId: "guild-2" }).data.get("key")).toBeUndefined();
+    });
+});
 
-        const playerA = manager.createPlayer({ guildId: "guild-a", voiceId: "voice-a" } as never);
-        const playerB = manager.createPlayer({ guildId: "guild-b", voiceId: "voice-b" } as never);
+/**
+ * The node and Discord go on talking while `destroy()` waits for the node to delete the player, which is
+ * still registered in the manager by then.
+ */
+describe("a player that is being destroyed", () => {
+    it.each([
+        ["the end of its track", ({ end }: ReturnType<typeof setupPlayer>) => end()],
+        [
+            "the start of its track",
+            ({ A, send }: ReturnType<typeof setupPlayer>) => send(PlayerEventType.TrackStart, { track: A.toJSON() }),
+        ],
+        [
+            "a voice update",
+            ({ manager, player }: ReturnType<typeof setupPlayer>) =>
+                manager.updateVoiceState({
+                    t: "VOICE_STATE_UPDATE",
+                    d: { guild_id: player.guildId, user_id: manager.options.client.id, session_id: "late", channel_id: "voice-1" },
+                } as never),
+        ],
+    ])("ignores %s", async (_, event) => {
+        const autoplayFn = vi.fn();
+        const context = setupPlayer({ queueOptions: { autoPlay: true, autoplayFn } });
+        const { manager, node, player } = context;
+        const { storage } = player.queue.utils;
+        manager.ready = true;
+        player.queue.tracks = [];
+        await player.queue.utils.save();
+        expect(await storage.has(player.guildId)).toBe(true);
 
-        expect(playerA.data).not.toBe(playerB.data);
-        expect(playerA.data).toBeInstanceOf(PlayerMemoryStorage);
-        expect(playerB.data).toBeInstanceOf(PlayerMemoryStorage);
+        const patch = vi.spyOn(player.voice, "patch");
+        vi.mocked(node.destroyPlayer).mockImplementation(async () => {
+            expect(manager.getPlayer(player.guildId)).toBe(player);
+            await event(context);
+        });
+        await player.destroy();
 
-        await playerA.data.set("test_key", "secret");
-        expect(await playerA.data.get("test_key")).toBe("secret");
-        expect(await playerB.data.get("test_key")).toBeUndefined();
+        expect(node.destroyPlayer).toHaveBeenCalledOnce();
+        expect(await storage.has(player.guildId)).toBe(false);
+        expect(autoplayFn).not.toHaveBeenCalled();
+        expect(patch).not.toHaveBeenCalled();
+    });
 
-        await playerA.destroy({ disconnect: false });
-        expect(manager.getPlayer("guild-a")).toBeUndefined();
+    it("stays in the channel with disconnect: false", async () => {
+        const { manager, player } = setupPlayer();
+        await player.destroy({ disconnect: false });
 
-        expect(await playerB.data.get("test_key")).toBeUndefined();
-        expect(manager.getPlayer("guild-b")).toBe(playerB);
+        expect(manager.options.sendPayload).not.toHaveBeenCalled();
+        expect(player.destroyed).toBe(true);
+    });
+
+    it("saves the queue on the same event while it is alive", async () => {
+        const { player, A, send } = setupPlayer();
+        await send(PlayerEventType.TrackStart, { track: A.toJSON() });
+
+        expect(await player.queue.utils.storage.has(player.guildId)).toBe(true);
+    });
+
+    it("sends no more updates, which would create the player on the node again", async () => {
+        const { node, player } = setupPlayer();
+        await player.destroy();
+        vi.mocked(node.updatePlayer).mockClear();
+        await player.setVolume(50);
+        await player.setPaused(true);
+
+        expect(node.updatePlayer).not.toHaveBeenCalled();
+    });
+
+    it("leaves nothing behind, with 1,000 players", async () => {
+        vi.useFakeTimers();
+        const manager = createRealManager();
+        const node = createRealNode(manager);
+        const listeners = (): number => Object.values(EventNames).reduce((total, name) => total + manager.listenerCount(name), 0);
+        const before = listeners();
+        const guilds = Array.from({ length: 1_000 }, (_, index) => `guild-${index}`);
+
+        for (const guildId of guilds) {
+            const player = createRealPlayer(manager, { guildId });
+            await player.connect();
+            await player.queue.add([track("A"), track("B")]);
+            await player.play();
+            const start = { op: "event", type: PlayerEventType.TrackStart, guildId, track: createMockTrackData() };
+            await onMessage.call(node, JSON.stringify(start));
+        }
+        expect(manager.players.size).toBe(1_000);
+
+        await Promise.all(guilds.map((guildId) => manager.getPlayer(guildId)?.destroy()));
+
+        const { storage } = manager.options.queueOptions;
+        expect(manager.players.size).toBe(0);
+        expect(guilds.filter((guildId) => storage.has(guildId))).toEqual([]);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(listeners()).toBe(before);
     });
 });

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-
 import {
     ManagerError,
     NodeError,
@@ -12,86 +11,27 @@ import {
 } from "../../src/classes/Errors";
 
 describe("Errors", () => {
-    it("ManagerError sets name and message", () => {
-        const error = new ManagerError("manager failed");
-
+    it.each([
+        [new ManagerError("failed"), "ManagerError"],
+        [new OptionError("failed"), "OptionError"],
+        [new PlayerError("failed"), "PlayerError"],
+        [new StorageError("failed"), "StorageError"],
+        [new NodeManagerError("failed"), "NodeManagerError"],
+        [new ResolveError("failed"), "ResolveError"],
+        [new NodeError({ id: "node-1", message: "failed" }), "NodeError | node-1"],
+    ])("%s has its name and message", (error, name) => {
         expect(error).toBeInstanceOf(Error);
-        expect(error.name).toBe("Hoshimi [ManagerError]");
-        expect(error.message).toBe("manager failed");
+        expect(error.name).toBe(`Hoshimi [${name}]`);
+        expect(error.message).toBe("failed");
     });
 
-    it("OptionError sets name and message", () => {
-        const error = new OptionError("invalid option");
+    it("RestError keeps the answer of the node, with or without a message", () => {
+        const data = { timestamp: 1, status: 404, error: "Not Found", path: "/v4/loadtracks", trace: "trace" };
 
-        expect(error.name).toBe("Hoshimi [OptionError]");
-        expect(error.message).toBe("invalid option");
-    });
-
-    it("PlayerError sets name and message", () => {
-        const error = new PlayerError("player failed");
-
-        expect(error.name).toBe("Hoshimi [PlayerError]");
-        expect(error.message).toBe("player failed");
-    });
-
-    it("NodeError includes id in the name", () => {
-        const error = new NodeError({ id: "node-1", message: "node failed" });
-
-        expect(error.name).toBe("Hoshimi [NodeError | node-1]");
-        expect(error.message).toBe("node failed");
-    });
-
-    it("StorageError sets name and message", () => {
-        const error = new StorageError("storage failed");
-
-        expect(error.name).toBe("Hoshimi [StorageError]");
-        expect(error.message).toBe("storage failed");
-    });
-
-    it("NodeManagerError sets name and message", () => {
-        const error = new NodeManagerError("node manager failed");
-
-        expect(error.name).toBe("Hoshimi [NodeManagerError]");
-        expect(error.message).toBe("node manager failed");
-    });
-
-    it("ResolveError sets name and message", () => {
-        const error = new ResolveError("resolve failed");
-
-        expect(error.name).toBe("Hoshimi [ResolveError]");
-        expect(error.message).toBe("resolve failed");
-    });
-
-    it("RestError sets response data", () => {
-        const error = new RestError({
-            timestamp: 1700000000,
-            status: 404,
-            error: "Not Found",
-            message: "Track not found",
-            path: "/v4/loadtracks",
-            trace: "trace-value",
-        });
-
-        expect(error.name).toBe("Hoshimi [RestError]");
-        expect(error.timestamp).toBe(1700000000);
-        expect(error.status).toBe(404);
-        expect(error.error).toBe("Not Found");
-        expect(error.path).toBe("/v4/loadtracks");
-        expect(error.trace).toBe("trace-value");
+        const error = new RestError({ ...data, message: "Track not found" });
+        expect(error).toMatchObject({ ...data, name: "Hoshimi [RestError]" });
         expect(error.message).toBe("Rest request failed with response code: 404 | message: Track not found");
-    });
 
-    it("RestError supports an empty message", () => {
-        const error = new RestError({
-            timestamp: 1700000000,
-            status: 500,
-            error: "Server Error",
-            message: "",
-            path: "/v4/route",
-            trace: undefined,
-        });
-
-        expect(error.message).toBe("Rest request failed with response code: 500");
-        expect(error.status).toBe(500);
+        expect(new RestError({ ...data, message: "" }).message).toBe("Rest request failed with response code: 404");
     });
 });

@@ -1,9 +1,12 @@
 import { vi } from "vitest";
 import { Hoshimi } from "../src/classes/Hoshimi";
-import type { HoshimiOptions } from "../src/types/Manager";
+import type { EventNames, HoshimiOptions } from "../src/types/Manager";
 import type { NodeOptions } from "../src/types/Node";
-import { SourceNames, State } from "../src/types/Node";
-import type { PlayerOptions } from "../src/types/Player";
+import { OpCodes, SourceNames, State } from "../src/types/Node";
+import { PlayerEventType, type PlayerOptions, TrackEndReason } from "../src/types/Player";
+import { type PlayerStructure, Structures, type TrackStructure } from "../src/types/Structures";
+import { trackEnd } from "../src/util/events/player";
+import { onMessage } from "../src/util/events/websocket";
 
 export function createRealManager(overrides?: Partial<HoshimiOptions>) {
     const sendPayload = vi.fn().mockResolvedValue(undefined);
@@ -80,4 +83,67 @@ export function createMockTrackData(overrides?: Record<string, unknown>) {
         userData: {},
         ...restOverrides,
     };
+}
+
+/** A track with one name for its id, its title and its encoded data. */
+export const track = (id: string, info: object = {}): TrackStructure =>
+    Structures.Track(createMockTrackData({ encoded: `enc-${id}`, info: { identifier: id, title: id, ...info } }), {});
+
+/** The titles of the queued tracks of a player, or of any other list of tracks. */
+export const titles = (of: PlayerStructure | PlayerStructure["queue"]["tracks"]): string[] =>
+    (Array.isArray(of) ? of : of.queue.tracks).map(({ info }) => info.title);
+
+/** A player that is playing the track `A` with `B` queued, on a node that accepts everything. */
+export function setupPlayer(options?: Partial<HoshimiOptions>) {
+    const manager = createRealManager(options);
+    const node = createRealNode(manager);
+    const player = createRealPlayer(manager);
+    vi.mocked(node.stopPlayer).mockResolvedValue({} as never);
+
+    const [A, B] = [track("A"), track("B")];
+    player.queue.current = A;
+    player.queue.tracks = [B];
+    player.playing = true;
+
+    /** Counts an event of the manager. */
+    const listen = (event: EventNames) => {
+        const listener = vi.fn();
+        manager.on(event, listener);
+        return listener;
+    };
+
+    /** Sends an event as the node does, in the order of its messages. */
+    const send = (type: PlayerEventType | string, data: object = {}, guildId = player.guildId): Promise<void> =>
+        onMessage.call(node, JSON.stringify({ op: OpCodes.Event, guildId, type, ...data }));
+
+    /** Ends a track without waiting for the handlers that run before. */
+    const end = (ended: TrackStructure = A, reason = TrackEndReason.Finished): Promise<void> =>
+        trackEnd.call(player, {
+            op: OpCodes.Event,
+            guildId: player.guildId,
+            type: PlayerEventType.TrackEnd,
+            track: ended,
+            reason,
+        } as never);
+
+    /** Makes each write to the storage slow, like one to Redis, and runs a command during the first one. */
+    const duringSave = (command: () => Promise<unknown> = async () => {}): (() => Promise<unknown>) => {
+        const { storage } = player.queue.utils;
+        const set = storage.set.bind(storage);
+        let hasRun = false;
+        let running: Promise<unknown> = Promise.reject(new Error("Nothing was saved"));
+        running.catch(() => {});
+        vi.spyOn(storage, "set").mockImplementation(async (key, value) => {
+            // The command can save too, so this is set before it runs.
+            if (!hasRun) {
+                hasRun = true;
+                running = command();
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10));
+            return set(key, value);
+        });
+        return () => running;
+    };
+
+    return { manager, node, player, A, B, listen, send, end, duringSave };
 }

@@ -1,301 +1,253 @@
 import { describe, expect, it, vi } from "vitest";
-
-import type { LavalinkTrack, TrackResolvableStructure } from "../../src";
 import { QueueError, StorageError } from "../../src/classes/Errors";
 import { UnresolvedTrack } from "../../src/classes/Track";
+import { EventNames, type HoshimiOptions } from "../../src/types/Manager";
+import { TrackEndReason } from "../../src/types/Player";
 import { Structures } from "../../src/types/Structures";
-import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
+import { setupPlayer, titles, track } from "../helpers";
 
-function mockedTrack(id: string) {
-    return Structures.Track(
-        createMockTrackData({
-            encoded: id,
-            info: { identifier: id, title: id, author: "author", length: 1000 },
-        }) as LavalinkTrack,
-        {},
-    );
-}
+/** An idle player with these tracks queued. */
+const setup = (ids = "ABCDE", options?: Partial<HoshimiOptions>) => {
+    const context = setupPlayer(options);
+    const { queue } = context.player;
+    queue.current = null;
+    queue.tracks = [...ids].map((id) => track(id));
+
+    return {
+        ...context,
+        queue,
+        storage: queue.utils.storage,
+        updated: context.listen(EventNames.QueueUpdate),
+        save: vi.spyOn(queue.utils, "save"),
+        order: () => titles(queue.tracks).join(""),
+    };
+};
+
+type Context = ReturnType<typeof setup>;
 
 describe("Queue", () => {
-    it("adds and shifts tracks", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
+    it.each<[string, (context: Context) => Promise<unknown>, string]>([
+        ["add puts a track at the end", ({ queue }) => queue.add(track("X")), "ABCDEX"],
+        ["add takes several tracks", ({ queue }) => queue.add([track("X"), track("Y")]), "ABCDEXY"],
+        ["add takes a position", ({ queue }) => queue.add(track("X"), 1), "AXBCDE"],
+        ["add takes several tracks at a position", ({ queue }) => queue.add([track("X"), track("Y")], 1), "AXYBCDE"],
+        ["add ignores a position out of the queue", ({ queue }) => queue.add(track("X"), 9), "ABCDEX"],
+        ["splice replaces tracks", ({ queue }) => queue.splice(1, 2, track("X")), "AXDE"],
+        ["move puts a track earlier", ({ queue }) => queue.move(queue.tracks[2]!, 0), "CABDE"],
+        ["move puts a track later", ({ queue }) => queue.move(queue.tracks[0]!, 1), "BACDE"],
+        ["move stops at the end", ({ queue }) => queue.move(queue.tracks[0]!, 99), "BCDEA"],
+        ["move stops at the start", ({ queue }) => queue.move(queue.tracks[4]!, -5), "EABCD"],
+        ["moveRange puts tracks later", ({ queue }) => queue.moveRange(0, 2, 3), "CDEAB"],
+        ["moveRange puts tracks earlier", ({ queue }) => queue.moveRange(3, 2, 0), "DEABC"],
+        ["moveRange stops at the end", ({ queue }) => queue.moveRange(1, 2, 99), "ADEBC"],
+        ["moveRange stops at the start", ({ queue }) => queue.moveRange(1, 2, -5), "BCADE"],
+        ["moveRange takes what there is", ({ queue }) => queue.moveRange(4, 9, 1), "AEBCD"],
+        ["remove takes one track", ({ queue }) => queue.remove(queue.tracks[1]!), "ACDE"],
+        ["remove takes every match", ({ queue }) => queue.remove(({ info }, index) => info.title === "A" || index > 2), "BC"],
+    ])("%s, and saves and announces it once", async (_, run, expected) => {
+        const context = setup();
+        await run(context);
 
-        await queue.add(mockedTrack("t1") as never);
-        await queue.add([mockedTrack("t2"), mockedTrack("t3")] as never);
-
-        expect(queue.size).toBe(3);
-
-        const first = await queue.shift();
-        expect(first?.encoded).toBe("t1");
-        expect(queue.size).toBe(2);
+        expect(context.order()).toBe(expected);
+        expect(context.save).toHaveBeenCalledOnce();
+        expect(context.updated.mock.calls).toEqual([[context.player, context.queue]]);
     });
 
-    it("shuffle handles small and larger queues", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
-        vi.spyOn(Math, "random").mockReturnValue(0);
+    it.each<[string, (context: Context) => Promise<unknown>]>([
+        ["move of a track that is not queued", ({ queue }) => queue.move(track("A"), 1)],
+        ["remove of a track that is not queued", ({ queue }) => queue.remove(track("A"))],
+        ["moveRange from out of the queue", ({ queue }) => queue.moveRange(9, 1, 0)],
+        ["dedupe without duplicates", ({ queue }) => queue.dedupe(({ info }) => info.title)],
+    ])("%s changes nothing", async (_, run) => {
+        const context = setup();
+        await run(context);
 
-        await queue.add([mockedTrack("a"), mockedTrack("b")] as never);
-        await queue.shuffle();
-        expect(queue.tracks[0]?.encoded).toBe("b");
-
-        await queue.add([mockedTrack("c"), mockedTrack("d")] as never);
-        await queue.shuffle();
-        expect(queue.size).toBe(4);
+        expect(context.order()).toBe("ABCDE");
+        expect(context.save).not.toHaveBeenCalled();
+        expect(context.updated).not.toHaveBeenCalled();
     });
 
-    it("move does nothing when track is not present", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
+    it("splice and remove return the removed tracks", async () => {
+        const { queue } = setup();
+        const [A, B, C] = queue.tracks;
 
-        await queue.add([mockedTrack("a"), mockedTrack("b")] as never);
-        const snapshot = [...queue.tracks];
-
-        await queue.move(mockedTrack("x") as never, 1);
-
-        expect(queue.tracks).toEqual(snapshot);
+        expect(await queue.splice(0, 1)).toEqual([A]);
+        expect(await queue.remove(B!)).toEqual([B]);
+        expect(await queue.remove(({ info }) => info.title === "C")).toEqual([C]);
     });
 
-    it("move places the track at the given position", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
+    it("splice adds to an empty queue once", async () => {
+        const { queue, order } = setup("");
+        await queue.splice(0, 0, track("X"));
 
-        const [a, b, c] = [mockedTrack("a"), mockedTrack("b"), mockedTrack("c")];
-        await queue.add([a, b, c] as never);
-
-        await queue.move(c as never, 0);
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["c", "a", "b"]);
-
-        await queue.move(c as never, 1);
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["a", "c", "b"]);
+        expect(order()).toBe("X");
     });
 
-    it("move clamps an out of range position", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
+    it("moveRange refuses a range that is not a positive one", async () => {
+        const { queue } = setup();
 
-        const [a, b, c] = [mockedTrack("a"), mockedTrack("b"), mockedTrack("c")];
-        await queue.add([a, b, c] as never);
-
-        await queue.move(a as never, 99);
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["b", "c", "a"]);
-
-        await queue.move(a as never, -5);
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["a", "b", "c"]);
+        await expect(queue.moveRange(-1, 2, 0)).rejects.toThrow(QueueError);
+        await expect(queue.moveRange(0, Number.NaN, 0)).rejects.toThrow(QueueError);
     });
 
-    it("move persists and notifies exactly once", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
+    it("dedupe keeps the first track with a link, or with a key of your own", async () => {
+        const { queue, order } = setup("");
+        const uri = "https://example.com/A";
+        queue.tracks = [track("A", { uri }), track("B", { uri }), track("C", { uri: "c" }), track("c", { uri: "d" })];
 
-        const save = vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
-
-        const [a, b] = [mockedTrack("a"), mockedTrack("b")];
-        await queue.add([a, b] as never);
-
-        const emit = vi.spyOn(manager, "emit");
-        save.mockClear();
-
-        await queue.move(b as never, 0);
-
-        expect(save).toHaveBeenCalledTimes(1);
-        expect(emit.mock.calls.filter(([event]) => event === "queueUpdate")).toHaveLength(1);
+        expect(titles(await queue.dedupe())).toEqual(["B"]);
+        expect(order()).toBe("ACc");
+        await queue.dedupe(({ info }) => info.title.toLowerCase());
+        expect(order()).toBe("AC");
     });
 
-    it("splice inserts into an empty queue without duplicating", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        vi.spyOn(queue.utils, "save").mockResolvedValue(undefined);
+    it("shuffle always changes the order of two tracks, and keeps every track of more", async () => {
+        const two = setup("AB");
+        await two.queue.shuffle();
+        expect(two.order()).toBe("BA");
 
-        await queue.splice(0, 0, mockedTrack("a") as never);
-
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["a"]);
+        const more = setup();
+        const random = vi.spyOn(Math, "random").mockReturnValue(0);
+        await more.queue.shuffle();
+        random.mockRestore();
+        expect(more.order()).toBe("BCDEA");
+        expect(more.updated).toHaveBeenCalledOnce();
     });
 
-    it("toJSON trims history to maxHistory without mutating it", () => {
-        const manager = createRealManager({ queueOptions: { maxHistory: 2 } } as never);
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
+    it("shift and unshift work at the start", async () => {
+        const { queue, order } = setup("AB");
+        const A = await queue.shift();
+        expect(A?.info.title).toBe("A");
+        expect(order()).toBe("B");
 
-        queue.history = [mockedTrack("h1"), mockedTrack("h2"), mockedTrack("h3")];
-        const json = queue.toJSON();
+        await queue.unshift(A!, track("X"));
+        expect(order()).toBe("AXB");
+        queue.tracks = [];
+        expect(await queue.shift()).toBeNull();
+    });
 
-        expect(json.history.length).toBe(2);
-        expect(queue.history.length).toBe(3);
+    it("previous gives the last played track, and takes it out when asked", async () => {
+        const { queue } = setup("");
+        const [H1, H2] = [track("H1"), track("H2")];
+        queue.history = [H2, H1];
+
+        expect(await queue.previous()).toBe(H2);
+        expect(await queue.previous(true)).toBe(H2);
+        expect(queue.history).toEqual([H1]);
+        await queue.previous(true);
+        expect(await queue.previous(true)).toBeNull();
+    });
+
+    it("counts the current track only in totalSize", () => {
+        const { queue, A } = setup("");
+        expect([queue.size, queue.totalSize, queue.isEmpty()]).toEqual([0, 0, true]);
+
+        queue.current = A;
+        expect([queue.size, queue.totalSize, queue.isEmpty()]).toEqual([0, 1, true]);
     });
 });
 
-describe("QueueUtils", () => {
-    it("save trims history and persists queue", async () => {
-        const manager = createRealManager({ queueOptions: { maxHistory: 2 } } as never);
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
+describe("the stored queue", () => {
+    const stored = (tracks: string[], history: string[] = []) => ({
+        tracks: tracks.map((id) => track(id).toJSON()),
+        history: history.map((id) => track(id).toJSON()),
+        current: null,
+    });
 
-        queue.utils.storage.set = vi.fn();
+    it("has the newest tracks of the history, up to maxHistory", async () => {
+        const { player, queue, storage } = setup("AB", { queueOptions: { maxHistory: 2 } });
+        queue.history = [track("H3"), track("H2"), track("H1")];
 
-        queue.tracks = [mockedTrack("t1"), mockedTrack("t2"), mockedTrack("t3")] as TrackResolvableStructure[];
-        queue.history = [mockedTrack("h1"), mockedTrack("h2"), mockedTrack("h3")];
+        expect(titles(queue.toJSON().history as never)).toEqual(["H3", "H2"]);
+        expect(queue.history).toHaveLength(3);
 
         await queue.utils.save();
-
-        // Newest first: the oldest entry is the one dropped.
-        expect(queue.history.map((track) => track.encoded)).toEqual(["h1", "h2"]);
-        expect(queue.utils.storage.set).toHaveBeenCalledWith("guild-1", queue.toJSON());
+        expect(titles(queue.history)).toEqual(["H3", "H2"]);
+        expect(await storage.get(player.guildId)).toEqual(queue.toJSON());
     });
 
-    it("destroy delegates to storage delete", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        queue.utils.storage.delete = vi.fn().mockResolvedValue(true);
+    it("refuses tracks that are not of the library", () => {
+        const { queue } = setup("A");
+        queue.tracks.push({ encoded: "track" } as never);
 
+        expect(() => queue.toJSON()).toThrow(QueueError);
+    });
+
+    it("is deleted when nothing is left, and with destroy()", async () => {
+        const { player, queue, storage } = setup();
+        await queue.utils.save();
+        expect(await storage.has(player.guildId)).toBe(true);
+
+        queue.tracks = [];
+        await queue.utils.save();
+        expect(await storage.has(player.guildId)).toBe(false);
+
+        await queue.add(track("X"));
         await queue.utils.destroy();
-
-        expect(queue.utils.storage.delete).toHaveBeenCalledWith("guild-1");
+        expect(await storage.has(player.guildId)).toBe(false);
     });
 
-    it("sync throws StorageError when no saved data exists", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
+    it("does not come back after clear() when the stopped track ends", async () => {
+        const { player, A, queue, storage, end } = setup();
+        queue.current = A;
+        await queue.utils.save();
+        await player.stop({ clearQueue: true, destroy: false });
+        await end(A, TrackEndReason.Stopped);
 
-        queue.utils.storage.get = vi.fn().mockResolvedValue(undefined);
-
-        await expect(queue.utils.sync()).rejects.toThrow(StorageError);
+        expect(player.destroyed).toBe(false);
+        expect(await storage.has(player.guildId)).toBe(false);
     });
 
-    it("sync with override replaces the whole history, not as many entries as there are tracks", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
+    it("sync needs something stored", async () => {
+        await expect(setup().queue.utils.sync()).rejects.toThrow(StorageError);
+    });
 
-        const stored = (id: string) => ({ ...mockedTrack(id).toJSON(), requester: {} });
-        queue.utils.storage.get = vi.fn().mockResolvedValue({ tracks: [stored("s-t")], history: [stored("s-h")], current: null });
-
-        queue.tracks = [mockedTrack("t1")];
-        queue.history = [mockedTrack("h1"), mockedTrack("h2"), mockedTrack("h3")];
-
+    it("sync replaces the whole queue, or adds to it when override is false", async () => {
+        const { player, queue, storage, order } = setup("A");
+        queue.history = [track("H1"), track("H2"), track("H3")];
+        await storage.set(player.guildId, stored(["S"], ["SH"]));
         await queue.utils.sync({ override: true });
+        expect([order(), titles(queue.history)]).toEqual(["S", ["SH"]]);
 
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["s-t"]);
-        expect(queue.history.map((track) => track.encoded)).toEqual(["s-h"]);
+        await storage.set(player.guildId, stored(["T"], ["TH"]));
+        await queue.utils.sync({ override: false });
+        expect(order()).toBe("ST");
+        expect(titles((await storage.get(player.guildId))!.tracks as never)).toEqual(["S", "T"]);
     });
 
     it("sync restores unresolved tracks in order, with their requester and user data", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const { queue } = createRealPlayer(manager);
-        const unresolved = Structures.UnresolvedTrack({ info: { title: "t2" }, userData: { note: "keep" } }, { id: "user-1" });
-
-        await queue.add([mockedTrack("t1"), unresolved, mockedTrack("t3")]);
-        // A persistent storage hands back plain JSON.
-        queue.utils.storage.get = vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(queue.toJSON())));
+        const { queue, storage } = setup("");
+        const unresolved = Structures.UnresolvedTrack({ info: { title: "U" }, userData: { note: "keep" } }, { id: "user-1" });
+        queue.tracks = [track("A"), unresolved, track("B")];
+        // A storage such as Redis gives plain JSON.
+        vi.spyOn(storage, "get").mockReturnValue(JSON.parse(JSON.stringify(queue.toJSON())));
         queue.tracks = [];
-
         await queue.utils.sync();
 
-        expect(queue.tracks.map((track) => track.info.title)).toEqual(["t1", "t2", "t3"]);
+        expect(titles(queue.tracks)).toEqual(["A", "U", "B"]);
         expect(queue.tracks[1]).toBeInstanceOf(UnresolvedTrack);
         expect(queue.tracks[1]).toMatchObject({ requester: { id: "user-1" }, userData: { note: "keep" } });
     });
 
-    it("sync stores nothing when the player is destroyed while it reads the storage", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const { storage } = player.queue.utils;
-        const stored = { tracks: [mockedTrack("s").toJSON()], history: [], current: null };
+    it("sync stores nothing when the player is destroyed while it reads", async () => {
+        const { player, queue, storage } = setup();
         storage.get = vi.fn(async () => {
             await player.destroy();
-            return stored;
-        });
-
-        await player.queue.utils.sync();
+            return stored(["S"]);
+        }) as never;
+        await queue.utils.sync();
 
         expect(await storage.has(player.guildId)).toBe(false);
     });
 
-    it("sync keeps a track added while it reads the storage when override is false", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const { queue } = createRealPlayer(manager);
-        const stored = { tracks: [mockedTrack("s").toJSON()], history: [], current: null };
-        queue.utils.storage.get = vi.fn(async () => {
-            await queue.add(mockedTrack("added"));
-            return stored;
-        });
-
+    it("sync keeps a track that is added while it reads, when override is false", async () => {
+        const { queue, storage, order } = setup("");
+        storage.get = vi.fn(async () => {
+            await queue.add(track("X"));
+            return stored(["S"]);
+        }) as never;
         await queue.utils.sync({ override: false });
 
-        expect(queue.tracks.map((track) => track.encoded)).toEqual(["added", "s"]);
-    });
-
-    it("sync merges queue when override is false", async () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-        queue.utils.storage.get = vi.fn().mockResolvedValue(undefined);
-        queue.utils.storage.set = vi.fn();
-
-        queue.tracks = [mockedTrack("c")];
-        queue.utils.storage.get = vi.fn().mockResolvedValue({
-            tracks: [mockedTrack("s")],
-            history: [mockedTrack("h1"), mockedTrack("h2")],
-            current: null,
-        });
-
-        await queue.utils.sync({ override: false });
-
-        expect(queue.tracks.length).toBe(2);
-        expect(queue.utils.storage.set).toHaveBeenCalled();
-    });
-
-    it("throws when json contains invalid tracks", () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-
-        queue.tracks.push({ encoded: "track" } as TrackResolvableStructure);
-
-        expect(() => queue.toJSON()).toThrow(QueueError);
-    });
-
-    it("throws when only some tracks are invalid", () => {
-        const manager = createRealManager();
-        createRealNode(manager);
-        const player = createRealPlayer(manager);
-        const queue = player.queue;
-
-        queue.tracks.push(mockedTrack("valid"));
-        queue.tracks.push({ encoded: "track" } as TrackResolvableStructure);
-
-        expect(() => queue.toJSON()).toThrow(QueueError);
+        expect(order()).toBe("XS");
     });
 });
