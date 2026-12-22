@@ -392,6 +392,9 @@ export async function trackStuck(this: PlayerStructure, payload: TrackStuckEvent
             playerOptions: { track: { encoded: null } },
         });
     } catch {
+        // The track was not stopped, so its end is not the one of a stuck track.
+        await this.data.delete("internal_stuck");
+
         // The node was lost meanwhile: the move or the resume that follows continues the track.
         if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) return;
 
