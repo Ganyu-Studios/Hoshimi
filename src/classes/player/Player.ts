@@ -374,11 +374,12 @@ export class Player {
     public async play(options: Partial<PlayOptions> = {}): Promise<void> {
         if (typeof options !== "object") throw new PlayerError("The play options must be an object.");
 
+        const lastStop: unknown = await this.data.get("internal_lastStop");
+
         // A new playback supersedes a stop still waiting to be read, so a stop never outlives the track it
         // was meant for.
         await this.data.delete("internal_stopPlaying");
 
-        const lastStop: unknown = await this.data.get("internal_lastStop");
         let track: TrackResolvableStructure | AnyLavalinkTrack | null;
 
         if (options.track) track = options.track;
