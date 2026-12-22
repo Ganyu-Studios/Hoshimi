@@ -318,7 +318,7 @@ hoshimi.playerManager.get(guildId); // the same player
 hoshimi.playerManager.getByNode("node1"); // every player on that node
 ```
 
-`createPlayer()`, `getPlayer()`, `deletePlayer()` and `restorePlayer()` still work, but are deprecated.
+`createPlayer()`, `getPlayer()` and `deletePlayer()` still work, but are deprecated.
 
 ### Saving and restoring players
 

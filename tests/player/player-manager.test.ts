@@ -44,14 +44,13 @@ describe("PlayerManager", () => {
         expect(playerManager.getByNode("missing")).toEqual([]);
     });
 
-    it("shares its players with the shortcuts of the manager", async () => {
+    it("shares its players with the shortcuts of the manager", () => {
         const { manager, playerManager } = setup();
         const player = manager.createPlayer({ guildId: "g", voiceId: "voice-1" });
 
         expect(manager.players).toBe(playerManager.players);
         expect(playerManager.get("g")).toBe(player);
         expect(manager.getPlayer("g")).toBe(player);
-        await expect(manager.restorePlayer(player.snapshot())).rejects.toThrow("already");
 
         expect(manager.deletePlayer("g")).toBe(true);
         expect(manager.players.size).toBe(0);
