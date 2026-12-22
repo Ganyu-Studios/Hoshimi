@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpCodes } from "../../src/types/Node";
 import { PlayerEventType, TrackEndReason } from "../../src/types/Player";
 import type { NodeStructure, PlayerStructure } from "../../src/types/Structures";
-import { resumeByLibrary } from "../../src/util/events/player";
+import { resumeByLibrary } from "../../src/util/events/resume";
 import { connect, titles, track, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;

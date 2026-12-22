@@ -28,7 +28,8 @@ import {
 import type { Collection } from "../util/collection";
 import { HoshimiDefaultOptions } from "../util/constants";
 import { TypedEmitter } from "../util/emitter";
-import { isPlainObject, isPlayerGone, mergeDefault } from "../util/functions/utils";
+import { isPlayerGone } from "../util/functions/player";
+import { isPlainObject, mergeDefault } from "../util/functions/utils";
 import { Validations } from "../util/functions/validations";
 import { ManagerError, OptionError } from "./Errors";
 import { QueueMemoryStorage } from "./storage/QueueMemory";

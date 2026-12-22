@@ -4,7 +4,7 @@ import { AudioOutput } from "../types/Filters";
 import { type DefaultHoshimiOptions, SearchSources } from "../types/Manager";
 import { NodeSortTypes, type UserAgent } from "../types/Node";
 import { LoopMode } from "../types/Player";
-import { resumeByLibrary } from "./events/player";
+import { resumeByLibrary } from "./events/resume";
 import { autoplayFn } from "./functions/autoplay";
 import { requesterFn } from "./functions/utils";
 

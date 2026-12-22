@@ -3,7 +3,7 @@ import { FilterType } from "../../src/types/Filters";
 import { EventNames } from "../../src/types/Manager";
 import { SourceNames, State } from "../../src/types/Node";
 import { type PlayerStructure, Structures } from "../../src/types/Structures";
-import { resumeByLibrary } from "../../src/util/events/player";
+import { resumeByLibrary } from "../../src/util/events/resume";
 import { onClose } from "../../src/util/events/websocket";
 import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
 

@@ -2,7 +2,7 @@ import { PluginCapabilities, PluginRegistry } from "../../registry/PluginRegistr
 import type { SponsorBlockCategory } from "../../types/Player";
 import type { RouteArgs, RouteBodyArgs } from "../../types/Route";
 import type { PlayerStructure } from "../../types/Structures";
-import { readySession } from "../../util/functions/utils";
+import { readySession } from "../../util/functions/node";
 import { NodeError, RestError } from "../Errors";
 
 /**

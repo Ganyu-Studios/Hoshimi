@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { resumeByLibrary as exportedResume } from "../../src";
 import { OptionError } from "../../src/classes/Errors";
 import type { HoshimiOptions } from "../../src/types/Manager";
-import { resumeByLibrary } from "../../src/util/events/player";
+import { resumeByLibrary } from "../../src/util/events/resume";
 import { onMessage } from "../../src/util/events/websocket";
 import { Validations } from "../../src/util/functions/validations";
 import { createRealManager, createRealNode, createRealPlayer } from "../helpers";

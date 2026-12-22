@@ -5,20 +5,11 @@ import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, Websocke
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { getSessionStore, settlePlayers, stringify } from "../functions/utils";
-import {
-    checkStall,
-    isTakenOver,
-    lyricsFound,
-    lyricsLine,
-    lyricsNotFound,
-    playerUpdate,
-    socketClosed,
-    trackEnd,
-    trackError,
-    trackStart,
-    trackStuck,
-} from "./player";
+import { getSessionStore } from "../functions/node";
+import { settlePlayers } from "../functions/player";
+import { stringify } from "../functions/utils";
+import { lyricsFound, lyricsLine, lyricsNotFound } from "./lyrics";
+import { checkStall, isTakenOver, playerUpdate, socketClosed, trackEnd, trackError, trackStart, trackStuck } from "./player";
 
 /**
  * A message from the node that belongs to a player.

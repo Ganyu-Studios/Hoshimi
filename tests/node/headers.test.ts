@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { State } from "../../src/types/Node";
 import { HoshimiDefaultOptions } from "../../src/util/constants";
-import { toHeaderValue } from "../../src/util/functions/utils";
+import { toHeaderValue } from "../../src/util/functions/node";
 import { createRealManager } from "../helpers";
 
 /**

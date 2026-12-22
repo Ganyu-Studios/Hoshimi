@@ -3,11 +3,7 @@ import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import { State } from "../../types/Node";
 import {
-    type LavalinkPlayerVoice,
     LoopMode,
-    type LyricsFoundEvent,
-    type LyricsLineEvent,
-    type LyricsNotFoundEvent,
     PlayerEventType,
     type PlayerJSON,
     PlayerScope,
@@ -19,10 +15,10 @@ import {
     type TrackStuckEvent,
     type WebSocketClosedEvent,
 } from "../../types/Player";
-import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
+import { endedTracks, isPlayerGone } from "../functions/player";
 import { TrackResolution } from "../functions/track";
-import { endedTracks, isPlayerGone, reachesLimit, settlePlayers } from "../functions/utils";
+import { reachesLimit } from "../functions/utils";
 
 /**
  * When the tracks of each player failed. Weakly held, so it goes with a destroyed player.
@@ -594,45 +590,6 @@ export async function checkStall(this: PlayerStructure, payload: PlayerUpdate): 
 }
 
 /**
- * The lyrics found event.
- * @param {PlayerStructure} this The player that emitted the event.
- * @param {LyricsFoundEvent} payload The payload of the event.
- * @returns {Promise<void>} Yay! Let's sing along!
- */
-export async function lyricsFound(this: PlayerStructure, payload: LyricsFoundEvent): Promise<void> {
-    this.manager.emit(EventNames.LyricsFound, this, this.queue.current, payload);
-    this.manager.debug(
-        DebugLevels.Player,
-        `[Player] -> [Lyrics] The lyrics have been found: ${this.guildId} | Source: ${payload.lyrics.sourceName} | Provider: ${payload.lyrics.provider} | Lines: ${payload.lyrics.lines.length}`,
-    );
-}
-
-/**
- * The lyrics line event.
- * @param {PlayerStructure} this The player that emitted the event.
- * @param {LyricsLineEvent} payload The payload of the event.
- * @returns {Promise<void>} Let's be honest, you don't care about this.
- */
-export async function lyricsLine(this: PlayerStructure, payload: LyricsLineEvent): Promise<void> {
-    this.manager.emit(EventNames.LyricsLine, this, this.queue.current, payload);
-    this.manager.debug(
-        DebugLevels.Player,
-        `[Player] -> [Lyrics] The lyrics line has been found: ${this.guildId} | Line ${payload.lineIndex}: ${payload.line.line}`,
-    );
-}
-
-/**
- * The lyrics not found event.
- * @param {PlayerStructure} this The player that emitted the event.
- * @param {LyricsNotFoundEvent} payload The payload of the event.
- * @returns {Promise<void>} Awww, no lyrics? That's sad.
- */
-export async function lyricsNotFound(this: PlayerStructure, payload: LyricsNotFoundEvent): Promise<void> {
-    this.manager.emit(EventNames.LyricsNotFound, this, this.queue.current, payload);
-    this.manager.debug(DebugLevels.Player, `[Player] -> [Lyrics] The lyrics were not found: ${this.guildId}`);
-}
-
-/**
  * The Discord voice close codes that joining again fixes: session no longer valid, session timeout and
  * voice server crashed. After the others Discord asks not to reconnect, or the same error would repeat.
  * @type {readonly number[]}
@@ -681,73 +638,4 @@ export async function socketClosed(this: PlayerStructure, payload: WebSocketClos
     } catch (error) {
         this.manager.emit(EventNames.PlayerError, this, error);
     }
-}
-
-/**
- *
- * Resumes players by library. The default handler for {@link NodeSessionOptions.byLibrary}; exported
- * so a custom `resumeFn` can reuse or wrap it.
- * @param {NodeStructure} node The node that is resuming the players.
- * @param {PlayerStructure[]} players The players to be resumed.
- * @returns {Promise<void>}
- */
-export async function resumeByLibrary(node: NodeStructure, players: PlayerStructure[]): Promise<void> {
-    node.nodeManager.manager.debug(DebugLevels.Node, `[Socket] -> [${node.id}]: Resuming session by library...`);
-
-    await settlePlayers(players, async (player): Promise<void> => {
-        // The bot can move a player while it waits for its turn.
-        if (player.node !== node) return;
-
-        try {
-            if (await player.data.get("internal_nodeChange")) return;
-
-            if (!player.isPlaying() && !player.queue.totalSize) {
-                node.nodeManager.manager.debug(
-                    DebugLevels.Node,
-                    `[Player] -> [Resume] Destroyed player for guild ${player.guildId} due to empty queue.`,
-                );
-                await player.destroy();
-                return;
-            }
-
-            const track: TrackStructure | null = player.queue.current;
-
-            const voice: LavalinkPlayerVoice | null = player.voice.toNode();
-            if (!voice) {
-                node.nodeManager.manager.debug(
-                    DebugLevels.Node,
-                    `[Player] -> [Resume] Skipping guild ${player.guildId} because voice data is incomplete.`,
-                );
-
-                return;
-            }
-
-            const remote: LavalinkPlayer | null = await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
-            await player.connect();
-
-            const isResumable: boolean = !!track && !(await isTakenOver.call(player, track, "the resume"));
-
-            // A move() during the requests above plays the track on the new node itself.
-            if (player.node !== node || (await player.data.get("internal_nodeChange"))) return;
-
-            // A command that reached the new session first has already started a track there.
-            if (track && isResumable && !remote?.track)
-                await player.play({
-                    track,
-                    // A play() that reached the new session first is left alone.
-                    noReplace: true,
-                    position: player.lastPosition,
-                    paused: player.paused,
-                });
-
-            await player.filterManager.apply();
-        } catch (error) {
-            node.nodeManager.manager.emit(EventNames.NodeError, node, error);
-        }
-
-        node.nodeManager.manager.debug(
-            DebugLevels.Node,
-            `[Player] -> [Resume] Resumed player for guild ${player.guildId} using the library.`,
-        );
-    });
 }

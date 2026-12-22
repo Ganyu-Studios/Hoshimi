@@ -25,7 +25,8 @@ import {
 import type { PromiseWithResolvers } from "../../types/Utility";
 import { LoopValues } from "../../util/constants";
 import { isTakenOver } from "../../util/events/player";
-import { createResolver, endedTracks } from "../../util/functions/utils";
+import { endedTracks } from "../../util/functions/player";
+import { createResolver } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { PlayerError, RestError } from "../Errors";
 import type { Hoshimi } from "../Hoshimi";

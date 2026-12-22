@@ -36,8 +36,10 @@ import {
 } from "../../types/Structures";
 import { HoshimiAgent, HoshimiDefaultOptions } from "../../util/constants";
 import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../util/events/websocket";
+import { getSessionStore, readySession, toHeaderValue } from "../../util/functions/node";
+import { settlePlayers, updatePlayerState } from "../../util/functions/player";
 import { searchCached } from "../../util/functions/search";
-import { getSessionStore, readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
+import { stringify } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
 import { NodeBreaker } from "./Breaker";
