@@ -27,6 +27,7 @@ export * from "./classes/storage/adapters/PlayerAdapter";
 export * from "./classes/storage/adapters/QueueAdapter";
 export * from "./classes/storage/PlayerMemory";
 export * from "./classes/storage/QueueMemory";
+export * from "./classes/storage/SearchMemory";
 
 // Exports related to tracks.
 export * from "./classes/Track";

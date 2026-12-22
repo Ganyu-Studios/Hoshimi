@@ -209,6 +209,40 @@ new Hoshimi({
 });
 ```
 
+### Keeping search results
+
+Answer repeated searches from memory, and send identical searches made at the same time once:
+
+```typescript
+new Hoshimi({ searchCache: { ttl: 10 * 60_000, maxSize: 500 } /* ... */ });
+```
+
+Pass a `storage` with a `get` and a `set` function to keep them somewhere else, such as Redis.
+
+### Allowing and blocking links
+
+Users can make your nodes open any link they search for. Refuse links before they are sent, by host (with
+its subdomains) or by regular expression:
+
+```typescript
+new Hoshimi({ urlFilter: { allow: ["youtube.com", "soundcloud.com"], block: [/\.m3u8$/] } /* ... */ });
+```
+
+A refused search rejects with an `UrlFilterError`. Redirects are followed by the node, so they are not checked.
+
+### Collecting metrics
+
+Count and time the requests and messages of your nodes with the metrics library of your choice:
+
+```typescript
+new Hoshimi({
+    onMetric: (metric) => {
+        if (metric.type === MetricTypes.Request) requestTime.observe({ route: metric.route, status: metric.status }, metric.duration);
+    },
+    /* ... */
+});
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

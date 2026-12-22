@@ -4,10 +4,12 @@ import type {
     Exception,
     HoshimiNodeOptions,
     LavalinkEventPayload,
+    LavalinkSearchResponse,
     LoadType,
     NodeDestroyInfo,
     NodeOptions,
     NodeSessionOptions,
+    OpCodes,
     Playlist,
     PluginInfo,
     Ready,
@@ -27,7 +29,7 @@ import type {
     WebSocketClosedEvent,
 } from "./Player";
 import type { HoshimiQueueOptions } from "./Queue";
-import type { HoshimiRestOptions, LavalinkPlayer } from "./Rest";
+import type { HoshimiRestOptions, HttpMethods, LavalinkPlayer } from "./Rest";
 import type { NodeStructure, PlayerStructure, QueueStructure, TrackStructure } from "./Structures";
 
 /**
@@ -251,6 +253,20 @@ export enum DebugLevels {
      * Debug level for testing purposes.
      */
     Test = 6,
+}
+
+/**
+ * The types of the metrics.
+ */
+export enum MetricTypes {
+    /**
+     * A request that was sent to a node.
+     */
+    Request = "request",
+    /**
+     * A message that was received from a node.
+     */
+    Message = "message",
 }
 
 /**
@@ -504,6 +520,21 @@ export interface HoshimiOptions {
      */
     defaultSearchSource?: SearchSource;
     /**
+     * Called for each request and each message of a node, to count and time them with any metrics library.
+     * @param {HoshimiMetric} metric What happened, and how long it took.
+     */
+    onMetric?(metric: HoshimiMetric): void;
+    /**
+     * The links that can be searched, for example to keep users from making the node open internal addresses.
+     * @type {UrlFilterOptions | undefined}
+     */
+    urlFilter?: UrlFilterOptions;
+    /**
+     * Keeps search results, so a repeated search does not reach the node.
+     * @type {SearchCacheOptions | undefined}
+     */
+    searchCache?: SearchCacheOptions;
+    /**
      * The queue options to use.
      * @type {HoshimiQueueOptions}
      */
@@ -741,6 +772,140 @@ export interface QueryResult {
      */
     pluginInfo: PluginInfo | null;
 }
+
+/**
+ * Where search results are kept.
+ */
+export interface SearchCacheStorage {
+    /**
+     * Get a result that has not expired.
+     * @param {string} key The key of the search.
+     * @returns {Awaitable<LavalinkSearchResponse | undefined>} The result, if there is one.
+     */
+    get(key: string): Awaitable<LavalinkSearchResponse | undefined>;
+    /**
+     * Keep a result.
+     * @param {string} key The key of the search.
+     * @param {LavalinkSearchResponse} value The result, safe to store as JSON.
+     * @param {number} ttl How long to keep it in milliseconds.
+     * @returns {Awaitable<unknown>}
+     */
+    set(key: string, value: LavalinkSearchResponse, ttl: number): Awaitable<unknown>;
+}
+
+/**
+ * The options for keeping search results. Empty results and errors are not kept.
+ */
+export interface SearchCacheOptions {
+    /**
+     * How long a result is kept in milliseconds. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    ttl?: number;
+    /**
+     * The amount of results kept in memory. A custom storage has its own limit.
+     * @type {number | undefined}
+     * @default 100
+     */
+    maxSize?: number;
+    /**
+     * Where the results are kept, the memory by default.
+     * @type {SearchCacheStorage | undefined}
+     */
+    storage?: SearchCacheStorage;
+}
+
+/**
+ * The options for refusing links. A string matches a host and its subdomains, a regular expression the whole link.
+ * Only the link in the query is checked: not where it redirects to, nor the tracks that are played directly.
+ */
+export interface UrlFilterOptions {
+    /**
+     * The links to allow. Every other link is refused, unless the list is empty.
+     * @type {(string | RegExp)[] | undefined}
+     * @default []
+     */
+    allow?: (string | RegExp)[];
+    /**
+     * The links to refuse, even if they are allowed above.
+     * @type {(string | RegExp)[] | undefined}
+     * @default []
+     */
+    block?: (string | RegExp)[];
+}
+
+/**
+ * A request that was sent to a node.
+ */
+export interface RequestMetric {
+    /**
+     * The type of the metric.
+     * @type {MetricTypes.Request}
+     */
+    type: MetricTypes.Request;
+    /**
+     * The id of the node.
+     * @type {string}
+     */
+    node: string;
+    /**
+     * The method of the request.
+     * @type {HttpMethods}
+     */
+    method: HttpMethods;
+    /**
+     * The route of the request, with names in place of the session and guild ids.
+     * @type {string}
+     */
+    route: string;
+    /**
+     * The status of the answer, or null when the node did not answer.
+     * @type {number | null}
+     */
+    status: number | null;
+    /**
+     * How long the node took to answer in milliseconds.
+     * @type {number}
+     */
+    duration: number;
+}
+
+/**
+ * A message that was received from a node.
+ */
+export interface MessageMetric {
+    /**
+     * The type of the metric.
+     * @type {MetricTypes.Message}
+     */
+    type: MetricTypes.Message;
+    /**
+     * The id of the node.
+     * @type {string}
+     */
+    node: string;
+    /**
+     * The operation code of the message.
+     * @type {OpCodes}
+     */
+    op: OpCodes;
+    /**
+     * The type of the player event, when it is one.
+     * @type {string | undefined}
+     */
+    event?: string;
+    /**
+     * How long it took to handle in milliseconds, with the wait for earlier events of the player.
+     * @type {number}
+     */
+    duration: number;
+}
+
+/**
+ * What the `onMetric` option is called with.
+ */
+export type HoshimiMetric = RequestMetric | MessageMetric;
 
 /**
  * The query options.
@@ -1011,12 +1176,17 @@ export interface DefaultHoshimiNodeOptions extends Omit<RequiredHoshimiOptions["
 /**
  * The default options for the manager.
  */
-export interface DefaultHoshimiOptions extends Omit<RequiredHoshimiOptions, "queueOptions" | "nodeOptions"> {
+export interface DefaultHoshimiOptions extends Omit<RequiredHoshimiOptions, "queueOptions" | "nodeOptions" | "searchCache"> {
     /**
      * The default node options.
      * @type {DefaultHoshimiNodeOptions}
      */
     nodeOptions: DefaultHoshimiNodeOptions;
+    /**
+     * The default search cache options.
+     * @type {SearchCacheOptions}
+     */
+    searchCache: SearchCacheOptions;
     /**
      * The default queue options.
      * @type {DefaultHoshimiQueueOptions}

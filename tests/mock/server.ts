@@ -36,6 +36,8 @@ export interface MockLavalink {
     intercept: ((request: MockRequest) => number | undefined | Promise<number | undefined>) | null;
     /** The options that point a node at this server, reconnecting quickly. */
     readonly options: NodeOptions;
+    /** Answers a search. */
+    load(identifier: string): Record<string, unknown>;
     send(payload: Record<string, unknown>): void;
     event(guildId: string, type: PlayerEventType | string, data?: Record<string, unknown>): void;
     /** End the current track of a player, as when it finishes or fails. */
@@ -68,6 +70,7 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
         duplicates: [],
         info: { sourceManagers: ["youtube", "http"], filters: ["timescale", "volume"], plugins: [] },
         intercept: null,
+        load,
         get options() {
             const { port } = http.address() as AddressInfo;
             return { id: server.id, host: "127.0.0.1", port, password: "pass", retryAmount: 1_000, retryDelay: 10, retryBackoff: false };
@@ -130,7 +133,7 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
         if (failure) return reply(failure, { timestamp: Date.now(), status: failure, error: "Error", message: "mock", path: url.pathname });
 
         if (url.pathname === "/v4/info") return reply(200, server.info);
-        if (url.pathname === "/v4/loadtracks") return reply(200, load(url.searchParams.get("identifier") ?? ""));
+        if (url.pathname === "/v4/loadtracks") return reply(200, server.load(url.searchParams.get("identifier") ?? ""));
         if (!url.pathname.startsWith("/v4/sessions/")) return reply(404, {});
         if (sessionId !== session)
             return reply(404, { timestamp: 0, status: 404, error: "Not Found", message: "Session not found", path: "" });

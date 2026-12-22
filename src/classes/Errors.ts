@@ -87,6 +87,26 @@ export class QueueError extends Error {
  */
 
 /**
+ * Class representing a link refused by the `urlFilter` option.
+ * @class UrlFilterError
+ * @extends {Error}
+ */
+export class UrlFilterError extends Error {
+    /**
+     * The refused link.
+     * @type {string}
+     * @readonly
+     */
+    readonly url: string;
+
+    constructor(url: string) {
+        super(`The link is not allowed: ${url}`);
+        this.name = "Hoshimi [UrlFilterError]";
+        this.url = url;
+    }
+}
+
+/**
  * Class representing a REST error.
  * @class RestError
  * @extends {Error}

@@ -36,6 +36,7 @@ import {
 } from "../../types/Structures";
 import { HoshimiAgent, HoshimiDefaultOptions } from "../../util/constants";
 import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../util/events/websocket";
+import { searchCached } from "../../util/functions/search";
 import { getSessionStore, readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
@@ -458,8 +459,12 @@ export class Node {
         };
 
         const identifier: string = Validations.validateQuery(query);
+        Validations.validateUrl(identifier, this.nodeManager.manager.options.urlFilter);
 
-        return this.rest.route.loadtracks.get({ query: { identifier, ...query.params } });
+        const params: { [key: string]: string; identifier: string } = { identifier, ...query.params };
+        if (!this.nodeManager.manager.options.searchCache.ttl) return this.rest.route.loadtracks.get({ query: params });
+
+        return searchCached.call(this, params);
     }
 
     /**

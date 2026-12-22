@@ -1,7 +1,7 @@
-import { OptionError } from "../../classes/Errors";
+import { OptionError, UrlFilterError } from "../../classes/Errors";
 import { QueueStorageAdapter } from "../../classes/storage/adapters/QueueAdapter";
 import { type ParsedQuery, SourceRegistry } from "../../registry/SourceRegistry";
-import type { HoshimiOptions, SearchSource } from "../../types/Manager";
+import type { HoshimiOptions, SearchSource, UrlFilterOptions } from "../../types/Manager";
 import type { NodeOptions, NodeSortFilter, SearchQuery, SessionStore, SourceName } from "../../types/Node";
 import type { PlayerOptions } from "../../types/Player";
 import { UrlRegex } from "../constants";
@@ -92,6 +92,24 @@ function validateManagerOptions(options: HoshimiOptions): void {
         throw new OptionError("The manager option 'options.sendPayload' must be a vaid function.");
     if (typeof options.defaultSearchSource !== "undefined" && !SourceRegistry.isRegistered(options.defaultSearchSource))
         throw new OptionError("The manager option 'options.defaultSearchSource' Must be a valid search source.");
+
+    if (isPlainObject(options.searchCache)) {
+        const { ttl, maxSize, storage } = options.searchCache;
+
+        assertNonNegativeInteger(ttl, "options.searchCache.ttl");
+        assertNonNegativeInteger(maxSize, "options.searchCache.maxSize");
+
+        if (typeof storage !== "undefined" && (typeof storage?.get !== "function" || typeof storage.set !== "function"))
+            throw new OptionError("The manager option 'options.searchCache.storage' must have a 'get' and a 'set' function.");
+    }
+
+    if (isPlainObject(options.urlFilter))
+        for (const list of ["allow", "block"] as const)
+            if (!(options.urlFilter[list] ?? []).every((entry): boolean => typeof entry === "string" || entry instanceof RegExp))
+                throw new OptionError(`The manager option 'options.urlFilter.${list}' must only have strings and regular expressions.`);
+
+    if (typeof options.onMetric !== "undefined" && typeof options.onMetric !== "function")
+        throw new OptionError("The manager option 'options.onMetric' must be a function.");
 
     if (isPlainObject(options.queueOptions)) {
         assertNonNegativeInteger(options.queueOptions.maxHistory, "options.queueOptions.maxHistory");
@@ -274,6 +292,30 @@ function validateSource(type: SearchSource | SourceName | string): SearchSource 
 }
 
 /**
+ *
+ * Refuse a link that the `urlFilter` option does not allow.
+ * @param {string} identifier The identifier that would be sent to the node.
+ * @param {Required<UrlFilterOptions>} filter The links to allow and to refuse.
+ * @returns {void}
+ * @throws {UrlFilterError} If the link is not allowed.
+ */
+function validateUrl(identifier: string, { allow, block }: Required<UrlFilterOptions>): void {
+    if (!allow.length && !block.length) return;
+
+    // Anywhere in the identifier, since a source prefix can come before the link.
+    const url: string | undefined = identifier.match(/[a-z][a-z\d+.-]*:\/\/.*/i)?.[0];
+    if (!url) return;
+
+    const host: string = URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/\.$/, "") : "";
+    if (!host) throw new UrlFilterError(url);
+
+    const matches = (entry: string | RegExp): boolean =>
+        typeof entry === "string" ? `.${host}`.endsWith(`.${entry.toLowerCase()}`) : url.search(entry) !== -1;
+
+    if (block.some(matches) || (allow.length && !allow.some(matches))) throw new UrlFilterError(url);
+}
+
+/**
  * A collection of option/query validators for Hoshimi. Grouped here (rather than scattered as loose
  * exports) so validation lives in one place; the internal `isNode` helper stays module-private.
  * @constant
@@ -283,4 +325,5 @@ export const Validations = {
     validateQuery,
     validatePlayerOptions,
     validateSource,
+    validateUrl,
 } as const;
