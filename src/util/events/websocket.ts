@@ -5,20 +5,11 @@ import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, Websocke
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { getSessionStore, settlePlayers, stringify } from "../functions/utils";
-import {
-    checkStall,
-    isTakenOver,
-    lyricsFound,
-    lyricsLine,
-    lyricsNotFound,
-    playerUpdate,
-    socketClosed,
-    trackEnd,
-    trackError,
-    trackStart,
-    trackStuck,
-} from "./player";
+import { getSessionStore } from "../functions/node";
+import { settlePlayers } from "../functions/player";
+import { stringify } from "../functions/utils";
+import { lyricsFound, lyricsLine, lyricsNotFound } from "./lyrics";
+import { checkStall, isTakenOver, playerUpdate, socketClosed, trackEnd, trackError, trackStart, trackStuck } from "./player";
 
 /**
  * A message from the node that belongs to a player.
@@ -96,7 +87,7 @@ async function moveFrom(player: PlayerStructure, from: NodeStructure, to: NodeSt
  * @returns {Promise<void>}
  */
 async function recoverPlayers(this: NodeStructure): Promise<void> {
-    const stranded: PlayerStructure[] = this.nodeManager.manager.players.filter(
+    const stranded: PlayerStructure[] = this.nodeManager.manager.playerManager.players.filter(
         (player): boolean => player.node !== this && player.node.state !== State.Connected,
     );
 
@@ -228,7 +219,7 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
     const { moveOptions } = this.nodeManager.manager.options.nodeOptions;
     if (!moveOptions.move && !moveOptions.recover) return;
 
-    const players: PlayerStructure[] = this.nodeManager.manager.players.filter((player): boolean => player.node.id === this.id);
+    const players: PlayerStructure[] = this.nodeManager.manager.playerManager.getByNode(this);
     if (!players.length) return;
 
     if (moveOptions.recover) {
@@ -384,7 +375,7 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                         );
                     }
 
-                    const players: PlayerStructure[] = this.nodeManager.manager.players.filter((p): boolean => p.node.id === this.id);
+                    const players: PlayerStructure[] = this.nodeManager.manager.playerManager.getByNode(this);
                     const isLibrary: boolean = sessionOptions.byLibrary || moveOptions.recover;
 
                     // `resumeFn` defaults to the built-in `resumeByLibrary`; a custom one replaces it.
@@ -423,7 +414,7 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                 break;
 
             case OpCodes.Event: {
-                const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
+                const player: PlayerStructure | undefined = this.nodeManager.manager.playerManager.get(payload.guildId);
                 if (!player) return;
 
                 await enqueue(player, async (): Promise<void> => {
@@ -437,7 +428,7 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
             case OpCodes.PlayerUpdate: {
                 await playerUpdate.call(this, payload);
 
-                const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
+                const player: PlayerStructure | undefined = this.nodeManager.manager.playerManager.get(payload.guildId);
                 if (player && this.nodeManager.manager.options.playerOptions.onStall.threshold)
                     await enqueue(player, (): Promise<void> => checkStall.call(player, payload));
 

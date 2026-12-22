@@ -25,7 +25,7 @@ describe("drain", () => {
         context = await connect(2);
         await node(1).drain();
 
-        expect(context.manager.createPlayer({ guildId: "g", voiceId: "v", node: "node-1" }).node.id).toBe("node-2");
+        expect(context.manager.playerManager.create({ guildId: "g", voiceId: "v", node: "node-1" }).node.id).toBe("node-2");
         expect(context.manager.nodeManager.getLeastUsed().id).toBe("node-2");
     });
 
@@ -43,7 +43,7 @@ describe("drain", () => {
         await node(1).drain();
         node(1).draining = false;
 
-        expect(context.manager.createPlayer({ guildId: "g", voiceId: "v", node: "node-1" }).node.id).toBe("node-1");
+        expect(context.manager.playerManager.create({ guildId: "g", voiceId: "v", node: "node-1" }).node.id).toBe("node-1");
     });
 
     it("rejects and keeps taking players when there is no other node", async () => {

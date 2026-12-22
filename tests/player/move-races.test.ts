@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpCodes } from "../../src/types/Node";
 import { PlayerEventType, TrackEndReason } from "../../src/types/Player";
 import type { NodeStructure, PlayerStructure } from "../../src/types/Structures";
-import { resumeByLibrary } from "../../src/util/events/player";
+import { resumeByLibrary } from "../../src/util/events/resume";
 import { connect, titles, track, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;
@@ -178,7 +178,7 @@ describe("move() together with other events and commands", () => {
             ({ body }) => body?.volume === 50,
             async () => {
                 await player.destroy();
-                context.manager.createPlayer({ guildId: "g", voiceId: "voice-1", node: "node-2" });
+                context.manager.playerManager.create({ guildId: "g", voiceId: "voice-1", node: "node-2" });
             },
         );
         await player.setVolume(50);

@@ -209,7 +209,7 @@ export class Queue {
         const tracks: TrackResolvableStructure[] = flatten(track);
 
         if (typeof position === "number" && position >= 0 && position < this.tracks.length) {
-            await this.splice(position, 0, ...tracks);
+            await this.splice(position, 0, tracks);
             return this;
         }
 

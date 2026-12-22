@@ -36,8 +36,10 @@ import {
 } from "../../types/Structures";
 import { HoshimiAgent, HoshimiDefaultOptions } from "../../util/constants";
 import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../util/events/websocket";
+import { getSessionStore, readySession, toHeaderValue } from "../../util/functions/node";
+import { settlePlayers, updatePlayerState } from "../../util/functions/player";
 import { searchCached } from "../../util/functions/search";
-import { getSessionStore, readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
+import { stringify } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
 import { NodeBreaker } from "./Breaker";
@@ -647,7 +649,7 @@ export class Node {
             throw error;
         }
 
-        const players: PlayerStructure[] = manager.players.filter((player): boolean => player.node === this);
+        const players: PlayerStructure[] = manager.playerManager.getByNode(this);
 
         await settlePlayers(players, async (player): Promise<void> => {
             if (player.destroyed || player.node !== this) return;
@@ -659,7 +661,7 @@ export class Node {
             }
         });
 
-        const left: number = manager.players.filter((player): boolean => player.node === this).length;
+        const left: number = manager.playerManager.getByNode(this).length;
         if (left) throw new NodeError({ message: `${left} player(s) could not be moved off the node.`, id: this.id });
 
         manager.debug(DebugLevels.Node, `[Node] -> [Drain] The node: ${this.id} is empty.`);

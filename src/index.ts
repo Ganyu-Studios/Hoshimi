@@ -16,6 +16,7 @@ export * from "./classes/player/filters/LavalinkPlugin";
 export * from "./classes/player/filters/Manager";
 
 // Exports related to player.
+export * from "./classes/player/Manager";
 export * from "./classes/player/Player";
 export * from "./classes/player/SponsorBlock";
 export * from "./classes/player/Voice";
@@ -55,6 +56,6 @@ export * from "./util/constants";
 // it: without this, a consumer's `Hoshimi` type would reference a name they cannot resolve.
 export * from "./util/emitter";
 // The built-in `byLibrary` resume handler, exported so a custom `resumeFn` can reuse or wrap it.
-export { resumeByLibrary } from "./util/events/player";
+export { resumeByLibrary } from "./util/events/resume";
 // Exports related to track utilities.
 export { TrackResolution } from "./util/functions/track";

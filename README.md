@@ -263,7 +263,7 @@ const nodes = [
     { host: "us.example.com", port: 2333, password: "youshallnotpass", regions: ["us-east"] },
 ];
 
-hoshimi.createPlayer({ guildId, voiceId, region: channel.rtcRegion ?? undefined });
+hoshimi.playerManager.create({ guildId, voiceId, region: channel.rtcRegion ?? undefined });
 ```
 
 ### Resuming after a restart
@@ -307,6 +307,19 @@ one shortly before the current one ends instead:
 new Hoshimi({ queueOptions: { resolveAhead: 15_000 } /* ... */ });
 ```
 
+### Managing players
+
+`playerManager` holds the players, like `nodeManager` does with the nodes:
+
+```typescript
+const player = hoshimi.playerManager.create({ guildId, voiceId });
+
+hoshimi.playerManager.get(guildId); // the same player
+hoshimi.playerManager.getByNode("node1"); // every player on that node
+```
+
+`createPlayer()`, `getPlayer()` and `deletePlayer()` still work, but are deprecated.
+
 ### Saving and restoring players
 
 Save a player before the bot stops, and rebuild it afterwards with its queue, position, volume, filters,
@@ -316,7 +329,7 @@ loop mode and voice channel:
 const snapshot = JSON.stringify(player.snapshot());
 
 // After the restart, once a node is ready:
-await hoshimi.restorePlayer(JSON.parse(snapshot));
+await hoshimi.playerManager.restore(JSON.parse(snapshot));
 ```
 
 ### Keeping search results
@@ -374,7 +387,7 @@ and `isEnabled` is presence.
 ```typescript
 import { FilterType } from "hoshimi";
 
-const player = hoshimi.getPlayer("guildId");
+const player = hoshimi.playerManager.get("guildId");
 
 await player.filterManager.setNightcore();
 await player.filterManager.set(FilterType.Echo, { delay: 200, decay: 0.5 });

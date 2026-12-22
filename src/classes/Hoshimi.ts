@@ -16,12 +16,20 @@ import {
     type VoiceState,
 } from "../types/Manager";
 import { type LavalinkSearchResponse, LoadType, State } from "../types/Node";
-import { type LavalinkPlayerVoice, type PlayerOptions, PlayerScope, type PlayerSnapshot } from "../types/Player";
-import { type NodeManagerStructure, type NodeStructure, type PlayerStructure, Structures, type TrackStructure } from "../types/Structures";
-import { Collection } from "../util/collection";
+import { type LavalinkPlayerVoice, type PlayerOptions, PlayerScope } from "../types/Player";
+import {
+    type NodeManagerStructure,
+    type NodeStructure,
+    type PlayerManagerStructure,
+    type PlayerStructure,
+    Structures,
+    type TrackStructure,
+} from "../types/Structures";
+import type { Collection } from "../util/collection";
 import { HoshimiDefaultOptions } from "../util/constants";
 import { TypedEmitter } from "../util/emitter";
-import { isPlainObject, isPlayerGone, mergeDefault } from "../util/functions/utils";
+import { isPlayerGone } from "../util/functions/player";
+import { isPlainObject, mergeDefault } from "../util/functions/utils";
 import { Validations } from "../util/functions/validations";
 import { ManagerError, OptionError } from "./Errors";
 import { QueueMemoryStorage } from "./storage/QueueMemory";
@@ -81,18 +89,18 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
     public options: RequiredHoshimiOptions;
 
     /**
-     * The players for the manager.
-     * @type {Collection<string, PlayerStructure>}
-     * @readonly
-     */
-    readonly players: Collection<string, PlayerStructure> = new Collection();
-
-    /**
-     * THe node manager for the manager.
-     * @type {NodeManager}
+     * The node manager for the manager.
+     * @type {NodeManagerStructure}
      * @readonly
      */
     readonly nodeManager: NodeManagerStructure;
+
+    /**
+     * The player manager for the manager.
+     * @type {PlayerManagerStructure}
+     * @readonly
+     */
+    readonly playerManager: PlayerManagerStructure;
 
     /**
      * If the manager is ready.
@@ -167,7 +175,17 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
 
         Validations.validateManagerOptions(this.options);
 
+        this.playerManager = Structures.PlayerManager(this);
         this.nodeManager = Structures.NodeManager(this);
+    }
+
+    /**
+     * The players for the manager.
+     * @type {Collection<string, PlayerStructure>}
+     * @readonly
+     */
+    public get players(): Collection<string, PlayerStructure> {
+        return this.playerManager.players;
     }
 
     /**
@@ -220,6 +238,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
     /**
      *
      * Get the player for the guild.
+     * @deprecated Use `manager.playerManager.get()` instead.
      * @param {string} guildId The guild id to get the player.
      * @returns {PlayerStructure | undefined} The player for the guild.
      * @example
@@ -233,11 +252,12 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
      * ```
      */
     public getPlayer(guildId: string): PlayerStructure | undefined {
-        return this.players.get(guildId);
+        return this.playerManager.get(guildId);
     }
 
     /**
      * Delete the player for the guild.
+     * @deprecated Use `manager.playerManager.delete()` instead.
      * @param {string} guildId The guild id to delete the player.
      * @returns {boolean} If the player was deleted.
      * @example
@@ -251,7 +271,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
      * ```
      */
     public deletePlayer(guildId: string): boolean {
-        return this.players.delete(guildId);
+        return this.playerManager.delete(guildId);
     }
 
     /**
@@ -279,7 +299,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
             case "CHANNEL_DELETE": {
                 const data: ChannelDelete = packet.d;
 
-                const player: PlayerStructure | undefined = this.getPlayer(data.guild_id);
+                const player: PlayerStructure | undefined = this.playerManager.get(data.guild_id);
                 if (!player) {
                     this.debug(DebugLevels.Player, "[Player] -> [Voice] The player is not found.");
                     return;
@@ -311,7 +331,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
                         return;
                     }
 
-                    const player: PlayerStructure | undefined = this.getPlayer(data.guild_id);
+                    const player: PlayerStructure | undefined = this.playerManager.get(data.guild_id);
                     if (!player) {
                         this.debug(DebugLevels.Player, "[Player] -> [Voice] The player is not found.");
                         return;
@@ -519,6 +539,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
     /**
      *
      * Create a new player.
+     * @deprecated Use `manager.playerManager.create()` instead.
      * @param {PlayerOptions} options The options for the player.
      * @returns {Player} The created player.
      * @example
@@ -535,59 +556,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
      * ```
      */
     public createPlayer(options: PlayerOptions): PlayerStructure {
-        const oldPlayer: PlayerStructure | undefined = this.getPlayer(options.guildId);
-        if (oldPlayer) return oldPlayer;
-
-        const player = Structures.Player(this, options);
-
-        this.players.set(options.guildId, player);
-        this.emit(EventNames.PlayerCreate, player);
-
-        return player;
-    }
-
-    /**
-     *
-     * Rebuild a player from {@link Player.snapshot}: it joins the voice channel and goes on where it was.
-     * @param {PlayerSnapshot} snapshot The snapshot to restore.
-     * @param {Pick<PlayerOptions, "node">} [options={}] The node to use, the least used one by default.
-     * @returns {Promise<PlayerStructure>} The restored player.
-     * @throws {ManagerError} If the format is unknown, or the guild already has a player.
-     * @example
-     * ```ts
-     * const snapshot = JSON.parse(await readFile("player.json", "utf8"));
-     * const player = await manager.restorePlayer(snapshot);
-     * ```
-     */
-    public async restorePlayer(snapshot: PlayerSnapshot, options: Pick<PlayerOptions, "node"> = {}): Promise<PlayerStructure> {
-        if (snapshot.version !== 1) throw new ManagerError(`Unknown player snapshot version: ${snapshot.version}`);
-
-        const { guildId, voiceId, textId, selfDeaf, selfMute, volume, loop, paused, position, filters, queue } = snapshot;
-        if (this.getPlayer(guildId)) throw new ManagerError(`There is already a player for guild: ${guildId}`);
-
-        const player: PlayerStructure = this.createPlayer({ ...options, guildId, voiceId, textId, selfDeaf, selfMute, volume });
-
-        try {
-            player.setLoop(loop);
-            player.filterManager.data = structuredClone(filters);
-            for (const band of filters.equalizer ?? []) player.filterManager.bands[band.band] = { ...band };
-
-            await this.options.queueOptions.storage.set(guildId, queue);
-            await player.queue.utils.sync({ syncCurrent: true });
-
-            await player.connect();
-            await player.updatePlayer({ playerOptions: { volume, filters } });
-
-            const { current } = player.queue;
-            if (current) await player.play({ track: current, position, paused, noReplace: true });
-        } catch (error) {
-            await player.destroy();
-            throw error;
-        }
-
-        this.debug(DebugLevels.Manager, `[Manager] -> [Restore] Restored the player for guild: ${guildId}`);
-
-        return player;
+        return this.playerManager.create(options);
     }
 
     /**

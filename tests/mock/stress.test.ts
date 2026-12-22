@@ -66,7 +66,7 @@ it(`survives commands, track events and node drops in a random order (STRESS_SEE
 
     for (let step = 0; step < Steps; step++) {
         const guildId = `g${random(Guilds)}`;
-        const player = manager.getPlayer(guildId);
+        const player = manager.playerManager.get(guildId);
         const server = servers.find((candidate) => candidate.players.get(guildId)?.track);
         const action = random(100);
 
@@ -104,7 +104,7 @@ it(`survives commands, track events and node drops in a random order (STRESS_SEE
 
     for (const server of servers) {
         for (const guildId of server.players.keys())
-            if (manager.getPlayer(guildId)?.node.id !== server.id) wrong.push(`ghost ${guildId} on ${server.id}`);
+            if (manager.playerManager.get(guildId)?.node.id !== server.id) wrong.push(`ghost ${guildId} on ${server.id}`);
     }
 
     const started = new Set(servers.flatMap((server) => server.starts.map((start) => start.encoded)));

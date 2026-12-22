@@ -1,7 +1,7 @@
 import { PluginCapabilities, PluginRegistry } from "../../registry/PluginRegistry";
 import type { LyricsResult } from "../../types/Node";
 import type { NodeStructure, TrackStructure } from "../../types/Structures";
-import { readySession } from "../../util/functions/utils";
+import { readySession } from "../../util/functions/node";
 
 /**
  * Class representing a LyricsManager.
