@@ -168,6 +168,11 @@ function validateManagerOptions(options: HoshimiOptions): void {
             }
         }
 
+        if (isPlainObject(options.nodeOptions.breaker)) {
+            assertNonNegativeInteger(options.nodeOptions.breaker.maxAmount, "options.nodeOptions.breaker.maxAmount");
+            assertNonNegativeInteger(options.nodeOptions.breaker.delay, "options.nodeOptions.breaker.delay");
+        }
+
         if (isPlainObject(options.nodeOptions.heartbeatOptions)) {
             assertNonNegativeInteger(options.nodeOptions.heartbeatOptions.interval, "options.nodeOptions.heartbeatOptions.interval");
         }

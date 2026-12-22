@@ -1264,6 +1264,30 @@ export interface HoshimiNodeOptions {
      * @type {NodeHeartbeatOptions | undefined}
      */
     heartbeatOptions?: NodeHeartbeatOptions;
+    /**
+     * Avoids a node that keeps failing, until it answers again.
+     * @type {NodeBreakerOptions | undefined}
+     */
+    breaker?: NodeBreakerOptions;
+}
+
+/**
+ * The options for avoiding a node that keeps failing.
+ */
+export interface NodeBreakerOptions {
+    /**
+     * The amount of failures in a row after which the node is avoided: lost connections, timeouts and
+     * server errors. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * How long to wait before the node is tested, and between tests, in milliseconds.
+     * @type {number | undefined}
+     * @default 30000
+     */
+    delay?: number;
 }
 
 /**

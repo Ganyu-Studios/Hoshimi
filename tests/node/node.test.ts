@@ -64,6 +64,7 @@ function createNode(client?: { id?: string; username?: string }, overrides: Part
                 nodeOptions: {
                     userAgent: "hoshimi-test/v1 (https://example.com)",
                     closeOnError: true,
+                    breaker: { maxAmount: 0, delay: 30000 },
                     sessionOptions: {
                         resumable: false,
                         timeout: 120,

@@ -203,7 +203,11 @@ export class NodeManager {
         const nodes: NodeStructure[] = this.nodes.filter((node): boolean => node.state === State.Connected && !node.draining);
         if (!nodes.length) throw new NodeManagerError("No connected nodes available.");
 
-        if (typeof sortType === "function") return nodes.reduce((a, b): NodeStructure => (sortType(a) < sortType(b) ? a : b));
+        // A failing node is still better than none.
+        const healthy: NodeStructure[] = nodes.filter((node): boolean => !node.breaker.isOpen);
+        const candidates: NodeStructure[] = healthy.length ? healthy : nodes;
+
+        if (typeof sortType === "function") return candidates.reduce((a, b): NodeStructure => (sortType(a) < sortType(b) ? a : b));
 
         const sortFilters: Record<NodeSortTypes, SortFunction> = {
             [NodeSortTypes.Players]: (node): number => node.stats?.players ?? 0,
@@ -217,7 +221,7 @@ export class NodeManager {
 
         const filter: SortFunction = sortFilters[sortType];
 
-        return nodes.reduce((a, b): NodeStructure => (filter(a) < filter(b) ? a : b));
+        return candidates.reduce((a, b): NodeStructure => (filter(a) < filter(b) ? a : b));
     }
 
     /**

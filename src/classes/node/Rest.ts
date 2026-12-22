@@ -245,8 +245,12 @@ export class Rest {
 
         for (let attempt: number = 0; ; attempt++) {
             try {
-                return await sendOnce.call<Rest, [RestOptions], Promise<T | null>>(this, options);
+                const response: T | null = await sendOnce.call<Rest, [RestOptions], Promise<T | null>>(this, options);
+                this.node.breaker.succeed();
+
+                return response;
             } catch (error) {
+                if (!(error instanceof RestError) || error.status >= 500) this.node.breaker.fail();
                 if (!isRepeatable || attempt >= maxAmount || !isTemporary(error)) throw error;
 
                 const target: number = Math.min(delay * 2 ** attempt, 10000);

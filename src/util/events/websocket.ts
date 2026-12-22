@@ -176,7 +176,9 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
             } else {
                 const filterFn = moveOptions.filterBy;
 
-                targetNode = nodes.reduce((best, current): NodeStructure => {
+                const healthy: NodeStructure[] = nodes.filter((node): boolean => !node.breaker.isOpen);
+
+                targetNode = (healthy.length ? healthy : nodes).reduce((best, current): NodeStructure => {
                     const bestScore: number = filterFn(best);
                     const currentScore: number = filterFn(current);
 

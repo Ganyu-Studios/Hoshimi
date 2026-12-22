@@ -165,6 +165,15 @@ await node?.drain(); // resolves when no player is left
 node?.destroy();
 ```
 
+### Avoiding a failing node
+
+After too many failures in a row a node is not chosen for new players or moves. It is tested after a delay
+and used again once it answers. When it is the only node left, it is still used:
+
+```typescript
+new Hoshimi({ nodeOptions: { breaker: { maxAmount: 5, delay: 30_000 } } /* ... */ });
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

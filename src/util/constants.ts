@@ -114,6 +114,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         heartbeatOptions: {
             interval: 30000,
         },
+        breaker: {
+            maxAmount: 0,
+            delay: 30000,
+        },
     },
     queueOptions: {
         autoplayFn,

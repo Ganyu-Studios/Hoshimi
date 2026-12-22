@@ -38,6 +38,7 @@ import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../
 import { readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
+import { NodeBreaker } from "./Breaker";
 
 /**
  * Class representing a Lavalink node.
@@ -67,6 +68,13 @@ export class Node {
      * @type {LyricsManagerStructure}
      */
     readonly lyricsManager: LyricsManagerStructure;
+
+    /**
+     * The breaker that avoids the node while it keeps failing.
+     * @type {NodeBreaker}
+     * @readonly
+     */
+    readonly breaker: NodeBreaker = new NodeBreaker(this);
 
     /**
      * The delay between reconnect attempts.
@@ -635,6 +643,7 @@ export class Node {
         this.state = State.Disconnected;
         this.retryAmount = this.options.retryAmount;
         this.reconnectAttempts = 0;
+        this.breaker.reset();
         this.sessionId = null;
         this.session.resuming = false;
 
@@ -678,6 +687,8 @@ export class Node {
 
         if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
         this.reconnectTimeout = null;
+
+        this.breaker.reset();
 
         this.nodeManager.manager.emit(EventNames.NodeDestroy, this, destroy);
         this.nodeManager.delete(this.id);
@@ -733,6 +744,8 @@ export class Node {
 
         this.state = State.Idle;
         this.sessionId = null;
+
+        this.breaker.fail();
 
         const { retryDelay, retryDelayMax, retryBackoff } = this.options;
 
