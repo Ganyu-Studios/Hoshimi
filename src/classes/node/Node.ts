@@ -570,8 +570,10 @@ export class Node {
         clearHeartbeatTimer.call(this);
 
         if (this.ws) {
-            this.ws.close(disconnect.code, disconnect.reason);
             this.ws.removeAllListeners();
+            // Closing a socket that is still connecting emits an error, which crashes the process unhandled.
+            this.ws.on("error", (): void => {});
+            this.ws.close(disconnect.code, disconnect.reason);
             this.ws = null;
         }
 
@@ -605,8 +607,10 @@ export class Node {
         clearHeartbeatTimer.call(this);
 
         if (this.ws) {
-            this.ws.close(destroy.code, destroy.reason);
             this.ws.removeAllListeners();
+            // Closing a socket that is still connecting emits an error, which crashes the process unhandled.
+            this.ws.on("error", (): void => {});
+            this.ws.close(destroy.code, destroy.reason);
             this.ws = null;
         }
 
