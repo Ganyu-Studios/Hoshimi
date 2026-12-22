@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { PlayerEventType, TrackEndReason } from "../../src/types/Player";
-import type { PlayerStructure } from "../../src/types/Structures";
+import type { NodeStructure, PlayerStructure } from "../../src/types/Structures";
+import { resumeByLibrary } from "../../src/util/events/player";
 import { connect, titles, track, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;
@@ -177,5 +178,34 @@ describe("move() together with other events and commands", () => {
 
         expect(player.node.id).toBe("node-2");
         expect(remote(1)?.track?.encoded).toBe("enc-A");
+    });
+
+    it("plays the track once when the player moves away and back at once", async () => {
+        const player = await start(3);
+        await Promise.all([player.move("node-2"), player.move("node-3"), player.move("node-2")]);
+        await settle();
+
+        expect(player.node.id).toBe("node-2");
+        expect(remote(2)).toBeUndefined();
+        expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
+    });
+
+    it("starts a track once when it is played just before the node resumes its players", async () => {
+        const player = await start(1, {
+            nodeOptions: {
+                sessionOptions: {
+                    byLibrary: true,
+                    resumeFn: async (node: NodeStructure, players: PlayerStructure[]) => {
+                        await player.play({ track: track("Z") });
+                        await resumeByLibrary(node, players);
+                    },
+                },
+            },
+        });
+        context.server.drop();
+        await until(() => context.server.starts.length > 1);
+        await settle();
+
+        expect(context.server.starts.map((start) => start.encoded)).toEqual(["enc-A", "enc-Z"]);
     });
 });

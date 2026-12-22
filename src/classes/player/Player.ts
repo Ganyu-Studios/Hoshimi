@@ -579,6 +579,7 @@ export class Player {
 
         const source: NodeStructure = this.node;
         const { sessionId } = source;
+        const move: string = randomUUID();
 
         try {
             if (this.queue.current || this.queue.size) {
@@ -599,7 +600,7 @@ export class Player {
             // Changed before the first await, so every command from here on reaches the new node.
             this.node = target;
 
-            await this.data.set("internal_nodeChange", true);
+            await this.data.set("internal_nodeChange", move);
 
             try {
                 if (source.state === State.Connected) await source.destroyPlayer(this.guildId);
@@ -611,7 +612,7 @@ export class Player {
                 }
             }
 
-            if (this.destroyed || this.node !== target) return;
+            if (this.destroyed || (await this.data.get("internal_nodeChange")) !== move) return;
 
             await this.connect();
 
@@ -638,7 +639,7 @@ export class Player {
         } finally {
             // A failed move must not leave the flag behind: the track end
             // handlers ignore the player while it is set.
-            if (this.node === target) await this.data.delete("internal_nodeChange");
+            if ((await this.data.get("internal_nodeChange")) === move) await this.data.delete("internal_nodeChange");
         }
     }
 

@@ -501,7 +501,8 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
             if (track && isResumable)
                 await player.play({
                     track,
-                    noReplace: false,
+                    // A play() that reached the new session first is left alone.
+                    noReplace: true,
                     position: player.lastPosition,
                     paused: player.paused,
                 });
