@@ -484,9 +484,8 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
                 continue;
             }
 
-            await player.updatePlayer({ playerOptions: { voice } });
+            await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
             await player.connect();
-            await player.queue.utils.sync({ override: false, syncCurrent: true });
 
             if (track)
                 await player.play({
@@ -495,6 +494,8 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
                     position: player.lastPosition,
                     paused: player.paused,
                 });
+
+            await player.filterManager.apply();
         } catch (error) {
             node.nodeManager.manager.emit(EventNames.NodeError, node, error);
         }
