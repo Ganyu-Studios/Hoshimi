@@ -24,6 +24,7 @@ import { isPlainObject, isPlayerGone, mergeDefault } from "../util/functions/uti
 import { Validations } from "../util/functions/validations";
 import { ManagerError, OptionError } from "./Errors";
 import { QueueMemoryStorage } from "./storage/QueueMemory";
+import { createSearchMemory } from "./storage/SearchMemory";
 
 /**
  * The packet type for the manager.
@@ -161,6 +162,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
         // Not a default value: the defaults are one object shared by every manager, so a storage instance
         // there made two managers in one process read and write each other's queues for the same guild.
         this.options.queueOptions.storage ??= new QueueMemoryStorage();
+        this.options.searchCache.storage ??= createSearchMemory(this.options.searchCache.maxSize);
 
         Validations.validateManagerOptions(this.options);
 

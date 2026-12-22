@@ -91,6 +91,16 @@ function validateManagerOptions(options: HoshimiOptions): void {
     if (typeof options.defaultSearchSource !== "undefined" && !SourceRegistry.isRegistered(options.defaultSearchSource))
         throw new OptionError("The manager option 'options.defaultSearchSource' Must be a valid search source.");
 
+    if (isPlainObject(options.searchCache)) {
+        const { ttl, maxSize, storage } = options.searchCache;
+
+        assertNonNegativeInteger(ttl, "options.searchCache.ttl");
+        assertNonNegativeInteger(maxSize, "options.searchCache.maxSize");
+
+        if (typeof storage !== "undefined" && (typeof storage?.get !== "function" || typeof storage.set !== "function"))
+            throw new OptionError("The manager option 'options.searchCache.storage' must have a 'get' and a 'set' function.");
+    }
+
     if (isPlainObject(options.queueOptions)) {
         assertNonNegativeInteger(options.queueOptions.maxHistory, "options.queueOptions.maxHistory");
 

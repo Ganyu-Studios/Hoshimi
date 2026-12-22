@@ -145,6 +145,16 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+### Keeping search results
+
+Answer repeated searches from memory, and send identical searches made at the same time once:
+
+```typescript
+new Hoshimi({ searchCache: { ttl: 10 * 60_000, maxSize: 500 } /* ... */ });
+```
+
+Pass a `storage` with a `get` and a `set` function to keep them somewhere else, such as Redis.
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

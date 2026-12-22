@@ -4,6 +4,7 @@ import type {
     Exception,
     HoshimiNodeOptions,
     LavalinkEventPayload,
+    LavalinkSearchResponse,
     LoadType,
     NodeDestroyInfo,
     NodeOptions,
@@ -503,6 +504,11 @@ export interface HoshimiOptions {
      */
     defaultSearchSource?: SearchSource;
     /**
+     * Keeps search results, so a repeated search does not reach the node.
+     * @type {SearchCacheOptions | undefined}
+     */
+    searchCache?: SearchCacheOptions;
+    /**
      * The queue options to use.
      * @type {HoshimiQueueOptions}
      */
@@ -739,6 +745,49 @@ export interface QueryResult {
      * @type {PluginInfo | null}
      */
     pluginInfo: PluginInfo | null;
+}
+
+/**
+ * Where search results are kept.
+ */
+export interface SearchCacheStorage {
+    /**
+     * Get a result that has not expired.
+     * @param {string} key The key of the search.
+     * @returns {Awaitable<LavalinkSearchResponse | undefined>} The result, if there is one.
+     */
+    get(key: string): Awaitable<LavalinkSearchResponse | undefined>;
+    /**
+     * Keep a result.
+     * @param {string} key The key of the search.
+     * @param {LavalinkSearchResponse} value The result, safe to store as JSON.
+     * @param {number} ttl How long to keep it in milliseconds.
+     * @returns {Awaitable<unknown>}
+     */
+    set(key: string, value: LavalinkSearchResponse, ttl: number): Awaitable<unknown>;
+}
+
+/**
+ * The options for keeping search results. Empty results and errors are not kept.
+ */
+export interface SearchCacheOptions {
+    /**
+     * How long a result is kept in milliseconds. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    ttl?: number;
+    /**
+     * The amount of results kept in memory. A custom storage has its own limit.
+     * @type {number | undefined}
+     * @default 100
+     */
+    maxSize?: number;
+    /**
+     * Where the results are kept, the memory by default.
+     * @type {SearchCacheStorage | undefined}
+     */
+    storage?: SearchCacheStorage;
 }
 
 /**
@@ -999,7 +1048,12 @@ export interface DefaultHoshimiQueueOptions extends Omit<RequiredHoshimiOptions[
 /**
  * The default options for the manager.
  */
-export interface DefaultHoshimiOptions extends Omit<RequiredHoshimiOptions, "queueOptions"> {
+export interface DefaultHoshimiOptions extends Omit<RequiredHoshimiOptions, "queueOptions" | "searchCache"> {
+    /**
+     * The default search cache options.
+     * @type {SearchCacheOptions}
+     */
+    searchCache: SearchCacheOptions;
     /**
      * The default queue options.
      * @type {DefaultHoshimiQueueOptions}

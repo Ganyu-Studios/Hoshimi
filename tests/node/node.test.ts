@@ -58,6 +58,7 @@ function createNode(client?: { id?: string; username?: string }, overrides: Part
                 sendPayload: vi.fn(),
                 nodes: [],
                 defaultSearchSource: SearchSources.Youtube,
+                searchCache: { ttl: 0 },
                 playerOptions: {
                     requesterFn: <T>(requester: unknown) => requester as T,
                 },

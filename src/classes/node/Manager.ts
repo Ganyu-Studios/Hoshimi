@@ -1,5 +1,5 @@
 import { EventNames, type NodeIdentifier } from "../../types/Manager";
-import { type NodeOptions, type NodeSortFilter, NodeSortTypes, State } from "../../types/Node";
+import { type LavalinkSearchResponse, type NodeOptions, type NodeSortFilter, NodeSortTypes, State } from "../../types/Node";
 import { type NodeStructure, Structures } from "../../types/Structures";
 import { Collection } from "../../util/collection";
 import { NodeManagerError } from "../Errors";
@@ -30,6 +30,13 @@ export class NodeManager {
      * @readonly
      */
     readonly nodes: Collection<string, NodeStructure> = new Collection<string, NodeStructure>();
+
+    /**
+     * The searches that are being answered, only used while `searchCache` is enabled.
+     * @type {Map<string, Promise<LavalinkSearchResponse | null>>}
+     * @readonly
+     */
+    readonly searches: Map<string, Promise<LavalinkSearchResponse | null>> = new Map();
 
     /**
      *
