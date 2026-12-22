@@ -113,6 +113,7 @@ export function onOpen(this: NodeStructure, res: IncomingMessage): void {
     const apiVersion = res.headers["lavalink-api-version"] ?? "unknown";
 
     this.retryAmount = this.options.retryAmount;
+    this.reconnectAttempts = 0;
 
     if (this.ws) this.ws.on("pong", onPong.bind(this));
 

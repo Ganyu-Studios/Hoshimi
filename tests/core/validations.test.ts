@@ -85,6 +85,12 @@ describe("Validations.validateManagerOptions", () => {
         }
     });
 
+    it("accepts an infinite retryAmount", () => {
+        const node: NodeOptions = { host: "localhost", port: 2333, password: "pass", retryAmount: Number.POSITIVE_INFINITY };
+
+        expect(() => Validations.validateManagerOptions({ ...createOptions(), nodes: [node] })).not.toThrow();
+    });
+
     it("accepts valid numeric options", () => {
         expect(() =>
             Validations.validateManagerOptions({

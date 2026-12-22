@@ -80,6 +80,12 @@ export class Node {
     public retryAmount: number;
 
     /**
+     * The amount of reconnect attempts made since the last successful connection.
+     * @type {number}
+     */
+    public reconnectAttempts: number = 0;
+
+    /**
      * The WebSocket for the node.
      * @type {WebSocket | null}
      */
@@ -571,6 +577,7 @@ export class Node {
 
         this.state = State.Disconnected;
         this.retryAmount = this.options.retryAmount;
+        this.reconnectAttempts = 0;
         this.sessionId = null;
         this.session.resuming = false;
 
@@ -664,13 +671,12 @@ export class Node {
         this.state = State.Idle;
         this.sessionId = null;
 
-        const { retryAmount, retryDelay, retryDelayMax, retryBackoff } = this.options;
+        const { retryDelay, retryDelayMax, retryBackoff } = this.options;
 
         let delay: number = retryDelay;
         if (retryBackoff) {
-            // Grow the delay as retries are consumed (attempt is 0-based), capped at retryDelayMax.
-            const attempt: number = retryAmount - this.retryAmount;
-            const target: number = Math.min(retryDelay * 2 ** attempt, Math.max(retryDelayMax, retryDelay));
+            // Grow the delay as retries are consumed, capped at retryDelayMax.
+            const target: number = Math.min(retryDelay * 2 ** this.reconnectAttempts, Math.max(retryDelayMax, retryDelay));
             // Equal jitter: never below half the target, never above it, to de-sync a fleet dropping together.
             delay = Math.round(target / 2 + Math.random() * (target / 2));
         }
@@ -704,6 +710,7 @@ export class Node {
             }
 
             this.retryAmount--;
+            this.reconnectAttempts++;
             this.connect();
         }, delay);
     }

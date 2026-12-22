@@ -45,6 +45,7 @@ import { EventNames, type HoshimiOptions, SearchSources } from "../../src/types/
 import { NodeDestroyReasons, type NodeOptions, PluginNames, State, WebsocketCloseCodes } from "../../src/types/Node";
 import { HttpMethods } from "../../src/types/Rest";
 import type { LavalinkRoutes } from "../../src/types/Route";
+import { onOpen } from "../../src/util/events/websocket";
 
 function createNode(client?: { id?: string; username?: string }, overrides: Partial<NodeOptions> = {}) {
     const emit = vi.fn();
@@ -347,6 +348,67 @@ describe("Node", () => {
         node.reconnect();
         expect(emit).toHaveBeenLastCalledWith(EventNames.NodeReconnecting, node, 1, 50);
 
+        random.mockRestore();
+    });
+
+    it("reconnect grows the delay up to the cap with an infinite retryAmount", () => {
+        vi.useFakeTimers();
+        const random = vi.spyOn(Math, "random").mockReturnValue(0);
+
+        const { node, emit } = createNode({ id: "123", username: "bot" }, { retryAmount: Number.POSITIVE_INFINITY, retryDelayMax: 200 });
+        vi.spyOn(node, "connect").mockImplementation(() => undefined);
+
+        for (const delay of [25, 50, 100, 100]) {
+            node.reconnect();
+            expect(emit).toHaveBeenLastCalledWith(EventNames.NodeReconnecting, node, Number.POSITIVE_INFINITY, delay);
+            vi.advanceTimersByTime(delay);
+        }
+
+        random.mockRestore();
+    });
+
+    it("reconnect connects once when it is called twice", () => {
+        vi.useFakeTimers();
+
+        const { node } = createNode({ id: "123", username: "bot" }, { retryAmount: Number.POSITIVE_INFINITY, retryBackoff: false });
+        const connectSpy = vi.spyOn(node, "connect").mockImplementation(() => undefined);
+
+        node.reconnect();
+        node.reconnect();
+        vi.advanceTimersByTime(500);
+
+        expect(connectSpy).toHaveBeenCalledOnce();
+    });
+
+    it.each(["destroy", "disconnect"] as const)("%s ends an infinite retry", (method) => {
+        vi.useFakeTimers();
+
+        const { node } = createNode({ id: "123", username: "bot" }, { retryAmount: Number.POSITIVE_INFINITY });
+        const connectSpy = vi.spyOn(node, "connect").mockImplementation(() => undefined);
+
+        node.reconnect();
+        node[method]();
+        vi.advanceTimersByTime(60_000);
+
+        expect(connectSpy).not.toHaveBeenCalled();
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("reconnect starts the backoff over after a successful connection", () => {
+        vi.useFakeTimers();
+        const random = vi.spyOn(Math, "random").mockReturnValue(0);
+
+        const { node, emit } = createNode({ id: "123", username: "bot" }, { retryAmount: Number.POSITIVE_INFINITY });
+        vi.spyOn(node, "connect").mockImplementation(() => undefined);
+
+        node.reconnect();
+        vi.advanceTimersByTime(25);
+        onOpen.call(node, { headers: {} } as never);
+        node.reconnect();
+
+        expect(emit).toHaveBeenLastCalledWith(EventNames.NodeReconnecting, node, Number.POSITIVE_INFINITY, 25);
+
+        node.destroy();
         random.mockRestore();
     });
 });
