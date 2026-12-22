@@ -1,4 +1,5 @@
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
+import { State } from "../../types/Node";
 import {
     type LavalinkPlayerVoice,
     LoopMode,
@@ -16,8 +17,9 @@ import {
     type TrackStuckEvent,
     type WebSocketClosedEvent,
 } from "../../types/Player";
+import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { isPlayerGone, settlePlayers } from "../functions/utils";
+import { endedTracks, isPlayerGone, settlePlayers } from "../functions/utils";
 
 /**
  *
@@ -78,7 +80,7 @@ async function onEnd(this: PlayerStructure, repeat: boolean): Promise<void> {
  * @param {string} step What the handler would have done, for the debug line.
  * @returns {Promise<boolean>} True when the handler has to step back.
  */
-async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
+export async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
     if (this.destroyed || this.queue.current !== expected) {
         this.manager.debug(
             DebugLevels.Player,
@@ -115,7 +117,6 @@ async function queueEnd(
     track: TrackStructure | null,
     payload: TrackEndEvent | TrackStuckEvent | TrackExceptionEvent,
 ): Promise<void> {
-    if (await this.data.get("internal_nodeChange")) return;
     if (await isTakenOver.call(this, track, "the queue end")) return;
 
     // The queue is over: the playing state goes first, before any other await. Anything that runs while
@@ -204,7 +205,10 @@ export async function trackStart(this: PlayerStructure, payload: TrackStartEvent
  */
 export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): Promise<void> {
     if (isPlayerGone(this, PlayerScope.End)) return;
-    if (await this.data.get("internal_nodeChange")) return;
+
+    // Before anything is awaited, so a move() from here on does not play the ended track again.
+    if (this.queue.current && payload.reason !== TrackEndReason.Replaced && payload.track?.encoded === this.queue.current.encoded)
+        endedTracks.add(this.queue.current);
 
     // Playback was stopped by onError.autoStop; swallow the trailing TrackEnd so the queue isn't advanced.
     if (await this.data.get("internal_errorStopped")) {
@@ -273,7 +277,8 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
 
         if (await isTakenOver.call(this, current, "the next track")) return;
 
-        await this.play({ noReplace: true });
+        // A move may have just started the ended track again, which the next track has to replace.
+        await this.play({ noReplace: !(await this.data.get("internal_nodeChange")) });
 
         return;
     }
@@ -287,7 +292,7 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
 
     if (await isTakenOver.call(this, current, "the next track")) return;
 
-    await this.play({ noReplace: true });
+    await this.play({ noReplace: !(await this.data.get("internal_nodeChange")) });
 
     return;
 }
@@ -314,12 +319,18 @@ export async function trackStuck(this: PlayerStructure, payload: TrackStuckEvent
     // the stuck track is stopped, never the one that replaced it.
     if (this.queue.current?.encoded !== payload.track.encoded) return;
 
+    const { node } = this;
+    const { sessionId } = node;
+
     try {
-        await this.node.updatePlayer({
+        await node.updatePlayer({
             guildId: this.guildId,
             playerOptions: { track: { encoded: null } },
         });
     } catch {
+        // The node was lost meanwhile: the move or the resume that follows continues the track.
+        if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) return;
+
         return queueEnd.call(this, this.queue.current, payload);
     }
 }
@@ -379,7 +390,7 @@ export async function trackError(this: PlayerStructure, payload: TrackExceptionE
  */
 export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): Promise<void> {
     const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
-    if (!player) return;
+    if (!player || player.node !== this) return;
 
     const oldPlayer: PlayerJSON = player.toJSON();
 
@@ -488,13 +499,20 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
                 return;
             }
 
-            await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
+            const remote: LavalinkPlayer | null = await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
             await player.connect();
 
-            if (track && !(await isTakenOver.call(player, track, "the resume")))
+            const isResumable: boolean = !!track && !(await isTakenOver.call(player, track, "the resume"));
+
+            // A move() during the requests above plays the track on the new node itself.
+            if (player.node !== node || (await player.data.get("internal_nodeChange"))) return;
+
+            // A command that reached the new session first has already started a track there.
+            if (track && isResumable && !remote?.track)
                 await player.play({
                     track,
-                    noReplace: false,
+                    // A play() that reached the new session first is left alone.
+                    noReplace: true,
                     position: player.lastPosition,
                     paused: player.paused,
                 });
