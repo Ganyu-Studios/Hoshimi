@@ -5,7 +5,7 @@ import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, Websocke
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure } from "../../types/Structures";
-import { stringify } from "../functions/utils";
+import { settlePlayers, stringify } from "../functions/utils";
 import {
     lyricsFound,
     lyricsLine,
@@ -193,9 +193,10 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
                 `[PlayerMove] -> [${this.id}]: No valid target node available to move players to.`,
             );
         } else {
-            const results: PromiseSettledResult<void>[] = await Promise.allSettled(
-                players.map((player): Promise<void> => player.move(targetNode)),
-            );
+            const results: PromiseSettledResult<void>[] = await settlePlayers(players, async (player): Promise<void> => {
+                // The bot can destroy or move a player while it waits for its turn.
+                if (!player.destroyed && player.node === this) await player.move(targetNode);
+            });
 
             const successful: number = results.filter((r) => r.status === "fulfilled").length;
             const failed: number = results.length - successful;

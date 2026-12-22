@@ -398,3 +398,32 @@ export function createResolver<T>() {
 
     return resolver;
 }
+
+/**
+ * The most players that are moved or resumed at the same time.
+ * @type {number}
+ */
+const PlayerConcurrency: number = 10;
+
+/**
+ *
+ * Run a task for every player, a few at a time. A failed task does not stop the others.
+ * @param {PlayerStructure[]} players The players to run the task for.
+ * @param {(player: PlayerStructure) => Promise<void>} task The task to run.
+ * @returns {Promise<PromiseSettledResult<void>[]>} The result of each task, in the order they finished.
+ */
+export async function settlePlayers(
+    players: PlayerStructure[],
+    task: (player: PlayerStructure) => Promise<void>,
+): Promise<PromiseSettledResult<void>[]> {
+    const results: PromiseSettledResult<void>[] = [];
+    const pending = players.values();
+
+    const worker = async (): Promise<void> => {
+        for (const player of pending) results.push(...(await Promise.allSettled([task(player)])));
+    };
+
+    await Promise.all(Array.from({ length: PlayerConcurrency }, worker));
+
+    return results;
+}

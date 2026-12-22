@@ -17,7 +17,7 @@ import {
     type WebSocketClosedEvent,
 } from "../../types/Player";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { isPlayerGone } from "../functions/utils";
+import { isPlayerGone, settlePlayers } from "../functions/utils";
 
 /**
  *
@@ -460,16 +460,20 @@ export async function socketClosed(this: PlayerStructure, payload: WebSocketClos
 export async function resumeByLibrary(node: NodeStructure, players: PlayerStructure[]): Promise<void> {
     node.nodeManager.manager.debug(DebugLevels.Node, `[Socket] -> [${node.id}]: Resuming session by library...`);
 
-    for (const player of players) {
-        if (await player.data.get("internal_nodeChange")) continue;
+    await settlePlayers(players, async (player): Promise<void> => {
+        // The bot can move a player while it waits for its turn.
+        if (player.node !== node) return;
+
         try {
+            if (await player.data.get("internal_nodeChange")) return;
+
             if (!player.isPlaying() && !player.queue.totalSize) {
                 node.nodeManager.manager.debug(
                     DebugLevels.Node,
                     `[Player] -> [Resume] Destroyed player for guild ${player.guildId} due to empty queue.`,
                 );
                 await player.destroy();
-                continue;
+                return;
             }
 
             const track: TrackStructure | null = player.queue.current;
@@ -481,7 +485,7 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
                     `[Player] -> [Resume] Skipping guild ${player.guildId} because voice data is incomplete.`,
                 );
 
-                continue;
+                return;
             }
 
             await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
@@ -504,5 +508,5 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
             DebugLevels.Node,
             `[Player] -> [Resume] Resumed player for guild ${player.guildId} using the library.`,
         );
-    }
+    });
 }

@@ -1,15 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventNames } from "../../src/types/Manager";
+import { SourceNames } from "../../src/types/Node";
 import { type PlayerStructure, Structures } from "../../src/types/Structures";
 import { resumeByLibrary } from "../../src/util/events/player";
+import { onClose } from "../../src/util/events/websocket";
 import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
 
 const track = (id: string) =>
     Structures.Track(createMockTrackData({ encoded: `enc-${id}`, info: { identifier: id, title: id } }) as never, {});
 
 function setup(amount: number = 1) {
-    const manager = createRealManager();
+    const manager = createRealManager({ nodeOptions: { moveOptions: { move: true } } } as never);
     const node = createRealNode(manager);
+    vi.spyOn(node, "reconnect").mockImplementation(() => {});
 
     const players = Array.from({ length: amount }, (_, index): PlayerStructure => {
         const player = createRealPlayer(manager, { guildId: `guild-${index}` });
@@ -21,6 +24,24 @@ function setup(amount: number = 1) {
     });
 
     return { manager, node, players, player: players[0]! };
+}
+
+function addTarget(manager: ReturnType<typeof setup>["manager"]) {
+    const target = createRealNode(manager, { id: "node-2" });
+    target.info = { sourceManagers: [SourceNames.Youtube], plugins: [], filters: [] } as never;
+    return target;
+}
+
+/** Holds every player update until the test lets it through, recording the most that were waiting at once. */
+function trackConcurrency(node: ReturnType<typeof createRealNode>) {
+    const seen = { active: 0, peak: 0 };
+    vi.mocked(node.updatePlayer).mockImplementation(async () => {
+        seen.peak = Math.max(seen.peak, ++seen.active);
+        await new Promise(setImmediate);
+        seen.active--;
+        return null;
+    });
+    return seen;
 }
 
 afterEach(() => {
@@ -71,5 +92,74 @@ describe("resumeByLibrary", () => {
         const resumed = vi.mocked(node.updatePlayer).mock.calls.filter(([data]) => data.playerOptions?.track);
         expect(resumed.map(([data]) => data.guildId)).toEqual(["guild-1", "guild-2"]);
         expect(nodeError).toHaveBeenCalledOnce();
+    });
+
+    it("resumes several players at once, but not all of them", async () => {
+        const { node, players } = setup(50);
+        const seen = trackConcurrency(node);
+
+        await resumeByLibrary(node, players);
+
+        expect(seen.peak).toBe(10);
+    });
+
+    it("leaves a player alone when the bot moved it while it waited its turn", async () => {
+        const { manager, node, players } = setup(20);
+        const other = addTarget(manager);
+        const last = players.at(-1)!;
+
+        const resuming = resumeByLibrary(node, players);
+        last.node = other;
+        await resuming;
+
+        expect(other.updatePlayer).not.toHaveBeenCalled();
+    });
+
+    it("sends nothing for a player destroyed while it waited its turn", async () => {
+        const { node, players } = setup(20);
+        const last = players.at(-1)!;
+
+        const resuming = resumeByLibrary(node, players);
+        await last.destroy();
+        await resuming;
+
+        expect(vi.mocked(node.updatePlayer).mock.calls.some(([data]) => data.guildId === last.guildId)).toBe(false);
+    });
+});
+
+describe("moving players off a closed node", () => {
+    it("moves several players at once, but not all of them", async () => {
+        const { manager, node, players } = setup(50);
+        const target = addTarget(manager);
+        const seen = trackConcurrency(target);
+
+        await onClose.call(node, 1006, "");
+
+        expect(seen.peak).toBe(10);
+        expect(players.every((player) => player.node === target)).toBe(true);
+    });
+
+    it("moves the other players when one fails", async () => {
+        const { manager, node, players } = setup(20);
+        const target = addTarget(manager);
+        players[0]!.voice.reset();
+
+        await onClose.call(node, 1006, "");
+
+        expect(players.filter((player) => player.node !== target)).toEqual([players[0]]);
+    });
+
+    it("leaves a player alone when the bot moved it while it waited its turn", async () => {
+        const { manager, node, players } = setup(20);
+        addTarget(manager);
+        const other = createRealNode(manager, { id: "node-3" });
+        other.stats = { players: 100, cpu: { systemLoad: 0 }, frameStats: null } as never;
+        const last = players.at(-1)!;
+
+        const closing = onClose.call(node, 1006, "");
+        last.node = other;
+        await closing;
+
+        expect(last.node).toBe(other);
     });
 });
