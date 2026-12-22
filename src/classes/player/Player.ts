@@ -578,6 +578,7 @@ export class Player {
         if (target.id === this.node.id) return;
 
         const source: NodeStructure = this.node;
+        const { sessionId } = source;
 
         try {
             if (this.queue.current || this.queue.size) {
@@ -603,8 +604,11 @@ export class Player {
             try {
                 if (source.state === State.Connected) await source.destroyPlayer(this.guildId);
             } catch (error) {
-                this.node = source;
-                throw error;
+                // A node that was lost meanwhile has no player left to destroy.
+                if (source.state === State.Connected && source.sessionId === sessionId) {
+                    this.node = source;
+                    throw error;
+                }
             }
 
             if (this.destroyed || this.node !== target) return;

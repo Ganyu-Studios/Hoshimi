@@ -161,4 +161,21 @@ describe("move() together with other events and commands", () => {
         expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
         expect(remote(0)).toBeUndefined();
     });
+
+    it("finishes the move when the old node is lost while it removes the player", async () => {
+        const player = await start(2, { restOptions: { restTimeout: 60 } });
+        during(
+            0,
+            ({ method }) => method === "DELETE",
+            async () => {
+                context.server.drop({ refuse: true });
+                await new Promise((resolve) => setTimeout(resolve, 100));
+            },
+        );
+        await player.move("node-2");
+        await until(() => remote(1)?.track);
+
+        expect(player.node.id).toBe("node-2");
+        expect(remote(1)?.track?.encoded).toBe("enc-A");
+    });
 });
