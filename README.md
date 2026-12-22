@@ -145,6 +145,22 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+## 🛟 Reliability
+
+Everything here is off unless you turn it on.
+
+### Failure limit
+
+Stops a player when too many of its tracks error or get stuck in a short time. The queue is kept for a
+later `play()`, or the player is destroyed with `destroy: true`:
+
+```typescript
+new Hoshimi({
+    playerOptions: { onError: { limit: { maxAmount: 5, threshold: 60_000 } } },
+    // ...
+});
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

@@ -128,6 +128,11 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         onError: {
             autoDestroy: false,
             autoStop: false,
+            limit: {
+                maxAmount: 0,
+                threshold: 60000,
+                destroy: false,
+            },
         },
     },
     client: {

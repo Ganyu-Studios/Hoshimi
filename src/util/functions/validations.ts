@@ -117,6 +117,16 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 typeof options.playerOptions.onError.autoStop !== "boolean"
             )
                 throw new OptionError("The manager option 'options.playerOptions.onError.autoStop' must be a boolean.");
+
+            if (isPlainObject(options.playerOptions.onError.limit)) {
+                const { maxAmount, threshold, destroy } = options.playerOptions.onError.limit;
+
+                assertNonNegativeInteger(maxAmount, "options.playerOptions.onError.limit.maxAmount");
+                assertNonNegativeInteger(threshold, "options.playerOptions.onError.limit.threshold");
+
+                if (typeof destroy !== "undefined" && typeof destroy !== "boolean")
+                    throw new OptionError("The manager option 'options.playerOptions.onError.limit.destroy' must be a boolean.");
+            }
         }
     }
 

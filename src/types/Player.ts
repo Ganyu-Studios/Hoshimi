@@ -192,6 +192,35 @@ export interface ErrorPlayerActions {
      * @default false
      */
     autoStop?: boolean;
+    /**
+     * Stops a player whose tracks keep failing, instead of running through the whole queue.
+     * @type {ErrorLimitOptions | undefined}
+     */
+    limit?: ErrorLimitOptions;
+}
+
+/**
+ * The options for limiting how many tracks of a player can fail in a short time.
+ */
+export interface ErrorLimitOptions {
+    /**
+     * The amount of errored and stuck tracks that stops the player. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * How long a failure counts, in milliseconds.
+     * @type {number | undefined}
+     * @default 60000
+     */
+    threshold?: number;
+    /**
+     * Whether to destroy the player at the limit, instead of stopping it and keeping the queue.
+     * @type {boolean | undefined}
+     * @default false
+     */
+    destroy?: boolean;
 }
 
 /**
