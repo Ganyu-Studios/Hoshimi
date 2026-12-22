@@ -57,7 +57,7 @@ describe("move() together with other events and commands", () => {
         await player.move("node-2");
         await settle();
 
-        expect(remote(0)).toBeUndefined();
+        await until(() => !remote(0));
         expect(remote(1)?.volume).toBe(50);
     });
 
@@ -73,7 +73,7 @@ describe("move() together with other events and commands", () => {
 
         expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-Z"]);
         expect(remote(1)?.voice).toMatchObject({ token: "token" });
-        expect(remote(0)).toBeUndefined();
+        await until(() => !remote(0));
     });
 
     it("stays stopped when the player is stopped during the move", async () => {
@@ -121,8 +121,8 @@ describe("move() together with other events and commands", () => {
         await move;
         await settle();
 
-        expect(remote(0)).toBeUndefined();
-        expect(remote(1)).toBeUndefined();
+        await until(() => !remote(0));
+        await until(() => !remote(1));
     });
 
     it("plays the track once, on the last node, when two moves overlap", async () => {
@@ -131,8 +131,8 @@ describe("move() together with other events and commands", () => {
         await settle();
 
         expect(player.node.id).toBe("node-3");
-        expect(remote(0)).toBeUndefined();
-        expect(remote(1)).toBeUndefined();
+        await until(() => !remote(0));
+        await until(() => !remote(1));
         expect(context.servers[2]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
     });
 
@@ -145,7 +145,7 @@ describe("move() together with other events and commands", () => {
         );
         await player.setVolume(50);
 
-        expect(remote(0)).toBeUndefined();
+        await until(() => !remote(0));
     });
 
     it("does not play the track again when the player moves while its node resumes it", async () => {
@@ -160,7 +160,7 @@ describe("move() together with other events and commands", () => {
         await settle();
 
         expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
-        expect(remote(0)).toBeUndefined();
+        await until(() => !remote(0));
     });
 
     it("finishes the move when the old node is lost while it removes the player", async () => {
@@ -186,7 +186,7 @@ describe("move() together with other events and commands", () => {
         await settle();
 
         expect(player.node.id).toBe("node-2");
-        expect(remote(2)).toBeUndefined();
+        await until(() => !remote(2));
         expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
     });
 

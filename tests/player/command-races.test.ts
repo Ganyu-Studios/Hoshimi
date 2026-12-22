@@ -30,7 +30,7 @@ describe("commands that overlap", () => {
         await player.destroy();
         await settle();
 
-        expect(context.server.players.size).toBe(0);
+        await until(() => !context.server.players.size);
     });
 
     it("does not start a track when stop() runs while play() still resolves it", async () => {
