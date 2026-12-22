@@ -105,7 +105,7 @@ async function onEnd(this: PlayerStructure, repeat: boolean): Promise<void> {
  * @param {string} step What the handler would have done, for the debug line.
  * @returns {Promise<boolean>} True when the handler has to step back.
  */
-async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
+export async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
     if (this.destroyed || this.queue.current !== expected) {
         this.manager.debug(
             DebugLevels.Player,

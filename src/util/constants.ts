@@ -106,6 +106,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         moveOptions: {
             filterBy: NodeSortTypes.Penalties,
             move: false,
+            recover: false,
         },
         heartbeatOptions: {
             interval: 30000,

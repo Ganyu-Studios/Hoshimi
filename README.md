@@ -214,6 +214,15 @@ hoshimi.on(EventNames.PlayerStalled, (player, track, position) => {
 });
 ```
 
+### Surviving a full outage
+
+`move` continues players on another connected node when theirs goes away. When no node is left, `recover`
+continues them on the first one that comes back, from the position where the music stopped:
+
+```typescript
+new Hoshimi({ nodeOptions: { moveOptions: { move: true, recover: true } } /* ... */ });
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

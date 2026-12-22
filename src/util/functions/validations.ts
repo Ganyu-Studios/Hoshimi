@@ -193,6 +193,11 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 throw new OptionError("The manager option 'options.nodeOptions.moveOptions' must be a valid object.");
             if (typeof options.nodeOptions.moveOptions.move !== "undefined" && typeof options.nodeOptions.moveOptions.move !== "boolean")
                 throw new OptionError("The manager option 'options.nodeOptions.moveOptions.move' must be a boolean.");
+            if (
+                typeof options.nodeOptions.moveOptions.recover !== "undefined" &&
+                typeof options.nodeOptions.moveOptions.recover !== "boolean"
+            )
+                throw new OptionError("The manager option 'options.nodeOptions.moveOptions.recover' must be a boolean.");
             if (typeof options.nodeOptions.moveOptions.filterBy !== "undefined") {
                 const filterBy: NodeSortFilter = options.nodeOptions.moveOptions.filterBy;
                 if (typeof filterBy !== "string" && typeof filterBy !== "function")

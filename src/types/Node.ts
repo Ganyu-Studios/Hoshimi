@@ -1231,6 +1231,13 @@ export interface NodePlayerMoveOptions {
      * @default false
      */
     move?: boolean;
+    /**
+     * Whether players left without any connected node continue on the first one that is ready again, their
+     * own or another. They keep their position, pause, volume, filters and voice.
+     * @type {boolean}
+     * @default false
+     */
+    recover?: boolean;
 }
 
 /**
