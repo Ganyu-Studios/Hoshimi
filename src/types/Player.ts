@@ -124,6 +124,22 @@ export enum PlayerEventType {
      */
     LyricsLine = "LyricsLineEvent",
     /**
+     * Event type for when the segments to skip of a track are loaded.
+     */
+    SegmentsLoaded = "SegmentsLoaded",
+    /**
+     * Event type for when a segment of a track is skipped.
+     */
+    SegmentSkipped = "SegmentSkipped",
+    /**
+     * Event type for when the chapters of a track are loaded.
+     */
+    ChaptersLoaded = "ChaptersLoaded",
+    /**
+     * Event type for when a chapter of a track starts.
+     */
+    ChapterStarted = "ChapterStarted",
+    /**
      * Event type for when the WebSocket connection is closed.
      */
     WebsocketClosed = "WebSocketClosedEvent",
@@ -460,6 +476,140 @@ export interface LyricsLineEvent extends PlayerEvent<PlayerEventType.LyricsLine>
 }
 
 /**
+ * The categories of the SponsorBlock plugin.
+ */
+export enum SponsorBlockCategories {
+    /**
+     * A paid promotion.
+     */
+    Sponsor = "sponsor",
+    /**
+     * An unpaid or self promotion.
+     */
+    SelfPromo = "selfpromo",
+    /**
+     * A reminder to like or subscribe.
+     */
+    Interaction = "interaction",
+    /**
+     * An intermission or an intro animation.
+     */
+    Intro = "intro",
+    /**
+     * The end cards or the credits.
+     */
+    Outro = "outro",
+    /**
+     * A preview or a recap.
+     */
+    Preview = "preview",
+    /**
+     * A part of a music video without music.
+     */
+    MusicOfftopic = "music_offtopic",
+    /**
+     * Filler that is not needed.
+     */
+    Filler = "filler",
+}
+
+/**
+ * A category of the SponsorBlock plugin, as the enum or as text.
+ */
+export type SponsorBlockCategory = SponsorBlockCategories | `${SponsorBlockCategories}`;
+
+/**
+ * A part of a track the SponsorBlock plugin skips.
+ */
+export interface SponsorBlockSegment {
+    /**
+     * The category of the segment.
+     * @type {SponsorBlockCategory}
+     */
+    category: SponsorBlockCategory;
+    /**
+     * Where the segment starts in milliseconds.
+     * @type {number}
+     */
+    start: number;
+    /**
+     * Where the segment ends in milliseconds.
+     * @type {number}
+     */
+    end: number;
+}
+
+/**
+ * A chapter of a track.
+ */
+export interface TrackChapter {
+    /**
+     * The name of the chapter.
+     * @type {string}
+     */
+    name: string;
+    /**
+     * Where the chapter starts in milliseconds.
+     * @type {number}
+     */
+    start: number;
+    /**
+     * Where the chapter ends in milliseconds.
+     * @type {number}
+     */
+    end: number;
+    /**
+     * How long the chapter is in milliseconds.
+     * @type {number}
+     */
+    duration: number;
+}
+
+/**
+ * The event for when the segments to skip of a track are loaded.
+ */
+export interface SegmentsLoadedEvent extends PlayerEvent<PlayerEventType.SegmentsLoaded> {
+    /**
+     * The segments that will be skipped.
+     * @type {SponsorBlockSegment[]}
+     */
+    segments: SponsorBlockSegment[];
+}
+
+/**
+ * The event for when a segment of a track is skipped.
+ */
+export interface SegmentSkippedEvent extends PlayerEvent<PlayerEventType.SegmentSkipped> {
+    /**
+     * The segment that was skipped.
+     * @type {SponsorBlockSegment}
+     */
+    segment: SponsorBlockSegment;
+}
+
+/**
+ * The event for when the chapters of a track are loaded.
+ */
+export interface ChaptersLoadedEvent extends PlayerEvent<PlayerEventType.ChaptersLoaded> {
+    /**
+     * The chapters of the track.
+     * @type {TrackChapter[]}
+     */
+    chapters: TrackChapter[];
+}
+
+/**
+ * The event for when a chapter of a track starts.
+ */
+export interface ChapterStartedEvent extends PlayerEvent<PlayerEventType.ChapterStarted> {
+    /**
+     * The chapter that started.
+     * @type {TrackChapter}
+     */
+    chapter: TrackChapter;
+}
+
+/**
  * The update for the player state.
  */
 export interface PlayerUpdate {
@@ -545,6 +695,11 @@ export interface PlayerOptions {
      * @type {NodeIdentifier}
      */
     node?: NodeIdentifier;
+    /**
+     * Voice region of the channel. A node with it in its `regions` is preferred when no `node` is given.
+     * @type {string | undefined}
+     */
+    region?: string;
 }
 
 /**

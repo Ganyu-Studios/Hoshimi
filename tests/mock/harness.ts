@@ -35,8 +35,10 @@ export function next<K extends keyof HoshimiEvents>(
 }
 
 /** A manager connected to real sockets of in-process servers. Call `close` when the test ends. */
-export async function connect(amount = 1, options: Partial<HoshimiOptions> = {}) {
+export async function connect(amount = 1, options: Partial<HoshimiOptions> = {}, info: Record<string, unknown> = {}) {
     const servers = await Promise.all(Array.from({ length: amount }, (_, index) => startMockLavalink(`node-${index + 1}`)));
+    for (const server of servers) Object.assign(server.info, info);
+
     const errors: unknown[] = [];
     const manager = new Hoshimi({ sendPayload: () => {}, nodes: servers.map((server) => server.options), ...options });
     manager.on(EventNames.NodeError, (_, error) => errors.push(error));

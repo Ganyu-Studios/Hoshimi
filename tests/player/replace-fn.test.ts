@@ -95,4 +95,31 @@ describe("onError.replaceFn", () => {
 
         expect(replaceFn).not.toHaveBeenCalled();
     });
+
+    it("is not asked for a stuck track that went on and ended on another node", async () => {
+        const replaceFn = vi.fn(() => null);
+        context = await connect(2, {
+            nodeOptions: { moveOptions: { move: true } },
+            playerOptions: { onError: { replaceFn } },
+        });
+        const [first, second] = context.servers;
+        await context.createPlayer("g", ["A", "B"]);
+        await playing("A");
+
+        // The node goes away while it is asked to stop the stuck track.
+        first!.intercept = async (request) => {
+            if (request.body?.track?.encoded !== null) return undefined;
+
+            first!.drop({ refuse: true });
+            await until(() => second!.starts.length === 1);
+            return 503;
+        };
+        first!.event("g", PlayerEventType.TrackStuck, { track: { encoded: "enc-A" }, thresholdMs: 1 });
+        await until(() => second!.starts.length === 1);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        second!.end("g");
+        await until(() => second!.starts.length === 2);
+
+        expect(replaceFn).not.toHaveBeenCalled();
+    });
 });

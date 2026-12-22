@@ -223,6 +223,117 @@ continues them on the first one that comes back, from the position where the mus
 new Hoshimi({ nodeOptions: { moveOptions: { move: true, recover: true } } /* ... */ });
 ```
 
+### Repeating failed requests
+
+Repeats reads and deletions that failed because the node was busy or unreachable, with a growing delay.
+Player updates are never repeated, since that could start a song twice:
+
+```typescript
+new Hoshimi({ restOptions: { retry: { maxAmount: 3, delay: 250 } } /* ... */ });
+```
+
+### Emptying a node
+
+Before you update or remove a node, `drain()` moves its players to other nodes and keeps new ones off it:
+
+```typescript
+const node = hoshimi.nodeManager.get("node1");
+
+await node?.drain(); // resolves when no player is left
+node?.destroy();
+```
+
+### Avoiding a failing node
+
+After too many failures in a row a node is not chosen for new players or moves. It is tested after a delay
+and used again once it answers. When it is the only node left, it is still used:
+
+```typescript
+new Hoshimi({ nodeOptions: { breaker: { maxAmount: 5, delay: 30_000 } } /* ... */ });
+```
+
+### Choosing nodes by region
+
+Give each node the voice regions it is close to, and each player the region of its channel. When no node
+of that region is available, every node is considered:
+
+```typescript
+const nodes = [
+    { host: "eu.example.com", port: 2333, password: "youshallnotpass", regions: ["rotterdam", "frankfurt"] },
+    { host: "us.example.com", port: 2333, password: "youshallnotpass", regions: ["us-east"] },
+];
+
+hoshimi.createPlayer({ guildId, voiceId, region: channel.rtcRegion ?? undefined });
+```
+
+### Resuming after a restart
+
+With a session store, Hoshimi picks up the session it had on each node, even after the bot restarts. The
+node keeps playing for `timeout` seconds, and `nodeResumed` gives you the players it still has:
+
+```typescript
+new Hoshimi({
+    nodeOptions: {
+        sessionOptions: {
+            resumable: true,
+            timeout: 60,
+            store: {
+                get: (nodeId) => redis.get(`session:${nodeId}`),
+                set: (nodeId, sessionId) => redis.set(`session:${nodeId}`, sessionId),
+            },
+        },
+    },
+    // ...
+});
+```
+
+### Keeping search results
+
+Answer repeated searches from memory, and send identical searches made at the same time once:
+
+```typescript
+new Hoshimi({ searchCache: { ttl: 10 * 60_000, maxSize: 500 } /* ... */ });
+```
+
+Pass a `storage` with a `get` and a `set` function to keep them somewhere else, such as Redis.
+
+### Allowing and blocking links
+
+Users can make your nodes open any link they search for. Refuse links before they are sent, by host (with
+its subdomains) or by regular expression:
+
+```typescript
+new Hoshimi({ urlFilter: { allow: ["youtube.com", "soundcloud.com"], block: [/\.m3u8$/] } /* ... */ });
+```
+
+A refused search rejects with an `UrlFilterError`. Redirects are followed by the node, so they are not checked.
+
+### Collecting metrics
+
+Count and time the requests and messages of your nodes with the metrics library of your choice:
+
+```typescript
+new Hoshimi({
+    onMetric: (metric) => {
+        if (metric.type === MetricTypes.Request) requestTime.observe({ route: metric.route, status: metric.status }, metric.duration);
+    },
+    /* ... */
+});
+```
+
+### Skipping sponsors
+
+With the [SponsorBlock plugin](https://github.com/topi314/Sponsorblock-Plugin) on the node, choose what to
+skip and listen to `segmentsLoaded`, `segmentSkipped`, `chaptersLoaded` and `chapterStarted`:
+
+```typescript
+await player.sponsorBlock.set(["sponsor", "selfpromo"]);
+
+hoshimi.on("segmentSkipped", (player, track, { segment }) => console.log("Skipped", segment.category));
+```
+
+The node keeps the categories, so set them again after moving the player.
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,
