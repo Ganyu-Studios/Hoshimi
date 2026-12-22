@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { UnresolvedTrack } from "../../src/classes/Track";
 import { EventNames } from "../../src/types/Manager";
+import { OpCodes } from "../../src/types/Node";
 import { LoopMode } from "../../src/types/Player";
 import type { PlayerStructure } from "../../src/types/Structures";
 import { TrackResolution } from "../../src/util/functions/track";
@@ -25,7 +26,7 @@ const start = async (resolveAhead: number | undefined, title = "B"): Promise<Pla
 /** The node reports how far the 180 seconds long track is. */
 const report = async (position: number): Promise<void> => {
     const updated = next(context.manager, EventNames.PlayerUpdate);
-    context.server.send({ op: "playerUpdate", guildId: "g", state: { position, connected: true, time: 1, ping: 1 } });
+    context.server.send({ op: OpCodes.PlayerUpdate, guildId: "g", state: { position, connected: true, time: 1, ping: 1 } });
     await updated;
 };
 
