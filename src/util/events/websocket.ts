@@ -165,7 +165,7 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
 
         if (typeof moveOptions.filterBy === "function") {
             const nodes: NodeStructure[] = this.nodeManager.nodes.filter(
-                (node): boolean => node.state === State.Connected && node.id !== this.id,
+                (node): boolean => node.state === State.Connected && !node.draining && node.id !== this.id,
             );
 
             if (!nodes.length) {

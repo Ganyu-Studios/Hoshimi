@@ -154,6 +154,17 @@ Player updates are never repeated, since that could start a song twice:
 new Hoshimi({ restOptions: { retry: { maxAmount: 3, delay: 250 } } /* ... */ });
 ```
 
+### Emptying a node
+
+Before you update or remove a node, `drain()` moves its players to other nodes and keeps new ones off it:
+
+```typescript
+const node = hoshimi.nodeManager.get("node1");
+
+await node?.drain(); // resolves when no player is left
+node?.destroy();
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

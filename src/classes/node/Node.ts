@@ -28,13 +28,14 @@ import type {
 import {
     type LyricsManagerStructure,
     type NodeManagerStructure,
+    type PlayerStructure,
     type RestStructure,
     Structures,
     type TrackStructure,
 } from "../../types/Structures";
 import { HoshimiAgent, HoshimiDefaultOptions } from "../../util/constants";
 import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../util/events/websocket";
-import { readySession, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
+import { readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
 
@@ -84,6 +85,13 @@ export class Node {
      * @type {number}
      */
     public reconnectAttempts: number = 0;
+
+    /**
+     * Whether the node takes no players, because {@link Node.drain} was called. Set it to false to use the
+     * node again.
+     * @type {boolean}
+     */
+    public draining: boolean = false;
 
     /**
      * The WebSocket for the node.
@@ -550,6 +558,51 @@ export class Node {
             this.nodeManager.manager.debug(DebugLevels.Rest, `[Rest] <- [${this.id}]: No players found for session id: ${sessionId}`);
 
         return players;
+    }
+
+    /**
+     *
+     * Move every player to other nodes and take no new ones, for example before an update of the node.
+     * @returns {Promise<void>} Resolves when no player is left on the node.
+     * @throws {NodeManagerError} If there is no other node. The node keeps taking players then.
+     * @throws {NodeError} If some players could not be moved. They stay, and the node takes no new ones.
+     * @example
+     * ```ts
+     * const node = manager.nodeManager.get("node1");
+     * if (node) {
+     * 	await node.drain();
+     * 	node.destroy();
+     * }
+     * ```
+     */
+    public async drain(): Promise<void> {
+        const { manager } = this.nodeManager;
+
+        this.draining = true;
+
+        try {
+            this.nodeManager.getLeastUsed();
+        } catch (error) {
+            this.draining = false;
+            throw error;
+        }
+
+        const players: PlayerStructure[] = manager.players.filter((player): boolean => player.node === this);
+
+        await settlePlayers(players, async (player): Promise<void> => {
+            if (player.destroyed || player.node !== this) return;
+
+            try {
+                await player.move(this.nodeManager.getLeastUsed());
+            } catch (error) {
+                manager.emit(EventNames.PlayerError, player, error);
+            }
+        });
+
+        const left: number = manager.players.filter((player): boolean => player.node === this).length;
+        if (left) throw new NodeError({ message: `${left} player(s) could not be moved off the node.`, id: this.id });
+
+        manager.debug(DebugLevels.Node, `[Node] -> [Drain] The node: ${this.id} is empty.`);
     }
 
     /**

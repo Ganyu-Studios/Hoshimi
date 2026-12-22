@@ -200,7 +200,7 @@ export class NodeManager {
      * ```
      */
     public getLeastUsed(sortType: NodeSortFilter = NodeSortTypes.Penalties): NodeStructure {
-        const nodes: NodeStructure[] = this.nodes.filter((node): boolean => node.state === State.Connected);
+        const nodes: NodeStructure[] = this.nodes.filter((node): boolean => node.state === State.Connected && !node.draining);
         if (!nodes.length) throw new NodeManagerError("No connected nodes available.");
 
         if (typeof sortType === "function") return nodes.reduce((a, b): NodeStructure => (sortType(a) < sortType(b) ? a : b));
