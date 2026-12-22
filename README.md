@@ -191,6 +191,38 @@ new Hoshimi({ playerOptions: { autoSkip: false } /* ... */ });
 hoshimi.on(EventNames.TrackEnd, (player) => player.play({ track: pickNext(player) }));
 ```
 
+### Voice recovery
+
+Joins the voice channel again when Discord drops the voice connection for a reason that a new connection
+fixes. It never rejoins after a kick or a deleted channel, and emits `playerError` when it gives up:
+
+```typescript
+new Hoshimi({ playerOptions: { onDisconnect: { voiceRecovery: { maxAmount: 3 } } } /* ... */ });
+```
+
+### Stall watchdog
+
+Emits `playerStalled` when a player should be playing but its position stopped moving. Paused players and
+live streams are ignored. With `recover: true` the track is played again from that position, and skipped
+if it stalls there again:
+
+```typescript
+new Hoshimi({ playerOptions: { onStall: { threshold: 15_000, recover: true } } /* ... */ });
+
+hoshimi.on(EventNames.PlayerStalled, (player, track, position) => {
+    console.warn(`${track.info.title} stalled at ${position} in ${player.guildId}`);
+});
+```
+
+### Surviving a full outage
+
+`move` continues players on another connected node when theirs goes away. When no node is left, `recover`
+continues them on the first one that comes back, from the position where the music stopped:
+
+```typescript
+new Hoshimi({ nodeOptions: { moveOptions: { move: true, recover: true } } /* ... */ });
+```
+
 ### Repeating failed requests
 
 Repeats reads and deletions that failed because the node was busy or unreachable, with a growing delay.

@@ -343,6 +343,10 @@ export enum EventNames {
      */
     PlayerResumed = "playerResumed",
     /**
+     * Emitted when the player should be playing but its position stopped moving.
+     */
+    PlayerStalled = "playerStalled",
+    /**
      * Emitted when the player is disconnected from the voice channel.
      */
     PlayerDisconnect = "playerDisconnect",
@@ -678,10 +682,19 @@ export interface HoshimiEvents {
      */
     playerResumed: [player: PlayerStructure, track: TrackStructure | null];
     /**
-     * Emitted when the player is disconnected from the voice channel.
-     * @param {PlayerStructure} player The player that was disconnected.
+     * Emitted when the player should be playing but its position stopped moving. Needs `onStall.threshold`.
+     * @param {PlayerStructure} player The player that stalled.
+     * @param {TrackStructure} track The track that stalled.
+     * @param {number} position The position it stalled at.
      */
-    playerDisconnect: [player: PlayerStructure];
+    playerStalled: [player: PlayerStructure, track: TrackStructure, position: number];
+    /**
+     * Emitted once when the player leaves its voice channel, on its own or because the bot was kicked. Not
+     * emitted while `onDisconnect.autoReconnect` brings it back.
+     * @param {PlayerStructure} player The player that was disconnected.
+     * @param {string} oldChannelId The voice channel id the player was in.
+     */
+    playerDisconnect: [player: PlayerStructure, oldChannelId: string];
     /**
      * Emitted when the player is moved to a different voice channel.
      * @param {PlayerStructure} player The player that was moved.

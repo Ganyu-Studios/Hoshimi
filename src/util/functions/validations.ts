@@ -128,6 +128,13 @@ function validateManagerOptions(options: HoshimiOptions): void {
         if (typeof options.playerOptions.autoSkip !== "undefined" && typeof options.playerOptions.autoSkip !== "boolean")
             throw new OptionError("The manager option 'options.playerOptions.autoSkip' must be a boolean.");
 
+        if (isPlainObject(options.playerOptions.onDisconnect?.voiceRecovery)) {
+            const { maxAmount, threshold } = options.playerOptions.onDisconnect.voiceRecovery;
+
+            assertNonNegativeInteger(maxAmount, "options.playerOptions.onDisconnect.voiceRecovery.maxAmount");
+            assertNonNegativeInteger(threshold, "options.playerOptions.onDisconnect.voiceRecovery.threshold");
+        }
+
         if (isPlainObject(options.playerOptions.onError)) {
             if (
                 typeof options.playerOptions.onError.autoDestroy !== "undefined" &&
@@ -156,6 +163,15 @@ function validateManagerOptions(options: HoshimiOptions): void {
                     throw new OptionError("The manager option 'options.playerOptions.onError.limit.destroy' must be a boolean.");
             }
         }
+    }
+
+    if (isPlainObject(options.playerOptions?.onStall)) {
+        const { threshold, recover } = options.playerOptions.onStall;
+
+        assertNonNegativeInteger(threshold, "options.playerOptions.onStall.threshold");
+
+        if (typeof recover !== "undefined" && typeof recover !== "boolean")
+            throw new OptionError("The manager option 'options.playerOptions.onStall.recover' must be a boolean.");
     }
 
     if (isPlainObject(options.client)) {
@@ -203,6 +219,11 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 throw new OptionError("The manager option 'options.nodeOptions.moveOptions' must be a valid object.");
             if (typeof options.nodeOptions.moveOptions.move !== "undefined" && typeof options.nodeOptions.moveOptions.move !== "boolean")
                 throw new OptionError("The manager option 'options.nodeOptions.moveOptions.move' must be a boolean.");
+            if (
+                typeof options.nodeOptions.moveOptions.recover !== "undefined" &&
+                typeof options.nodeOptions.moveOptions.recover !== "boolean"
+            )
+                throw new OptionError("The manager option 'options.nodeOptions.moveOptions.recover' must be a boolean.");
             if (typeof options.nodeOptions.moveOptions.filterBy !== "undefined") {
                 const filterBy: NodeSortFilter = options.nodeOptions.moveOptions.filterBy;
                 if (typeof filterBy !== "string" && typeof filterBy !== "function")

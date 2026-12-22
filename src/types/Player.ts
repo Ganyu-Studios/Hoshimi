@@ -188,6 +188,30 @@ export interface DisconnectPlayerActions {
      * @default false
      */
     autoReconnect?: boolean;
+    /**
+     * Joins the voice channel again when Discord closes the voice connection for a reason that a new
+     * connection fixes: an invalid session, a session timeout or a crashed voice server.
+     * @type {VoiceRecoveryOptions | undefined}
+     */
+    voiceRecovery?: VoiceRecoveryOptions;
+}
+
+/**
+ * The options for joining the voice channel again after the voice connection closed.
+ */
+export interface VoiceRecoveryOptions {
+    /**
+     * The amount of attempts before `playerError` is emitted instead. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * How long an attempt counts, in milliseconds.
+     * @type {number | undefined}
+     * @default 60000
+     */
+    threshold?: number;
 }
 
 /**
@@ -277,6 +301,30 @@ export interface HoshimiPlayerOptions {
      * @default true
      */
     autoSkip?: boolean;
+    /**
+     * The options for detecting a player that is playing but whose position stopped moving.
+     * @type {StallPlayerActions | undefined}
+     */
+    onStall?: StallPlayerActions;
+}
+
+/**
+ * The options for actions taken when a player stalls.
+ */
+export interface StallPlayerActions {
+    /**
+     * How long the position has to stand still before `playerStalled` is emitted, in milliseconds. It is
+     * checked each time the node reports the position (every 5 seconds by default). Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    threshold?: number;
+    /**
+     * Whether to play the track again from where it stalled. If it stalls there again, the next track plays.
+     * @type {boolean | undefined}
+     * @default false
+     */
+    recover?: boolean;
 }
 
 /**

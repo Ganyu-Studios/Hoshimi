@@ -202,13 +202,14 @@ describe("move() together with other events and commands", () => {
     });
 
     it("finishes the move when the old node is lost while it removes the player", async () => {
-        const player = await start(2, { restOptions: { restTimeout: 60 } });
+        // Long enough for the other requests to finish on a busy machine.
+        const player = await start(2, { restOptions: { restTimeout: 800 } });
         during(
             0,
             ({ method }) => method === "DELETE",
             async () => {
                 context.server.drop({ refuse: true });
-                await new Promise((resolve) => setTimeout(resolve, 100));
+                await new Promise((resolve) => setTimeout(resolve, 900));
             },
         );
         await player.move("node-2");

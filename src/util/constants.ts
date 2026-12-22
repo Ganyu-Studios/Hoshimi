@@ -121,6 +121,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         moveOptions: {
             filterBy: NodeSortTypes.Penalties,
             move: false,
+            recover: false,
         },
         heartbeatOptions: {
             interval: 30000,
@@ -144,6 +145,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         onDisconnect: {
             autoDestroy: false,
             autoReconnect: false,
+            voiceRecovery: {
+                maxAmount: 0,
+                threshold: 60000,
+            },
         },
         onError: {
             autoDestroy: false,
@@ -154,6 +159,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
                 destroy: false,
             },
             replaceFn: () => null,
+        },
+        onStall: {
+            threshold: 0,
+            recover: false,
         },
     },
     client: {
