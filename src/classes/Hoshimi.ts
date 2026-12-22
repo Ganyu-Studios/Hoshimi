@@ -400,7 +400,12 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
 
                         const { autoDestroy, autoReconnect } = this.options.playerOptions.onDisconnect;
 
+                        // Only set when the client was disconnected from outside: `disconnect()` clears it first.
+                        if (player.voiceId) this.emit(EventNames.PlayerDisconnect, player, player.voiceId);
+
                         if (autoDestroy) {
+                            // Already out of the channel: destroying must not disconnect, and report it, again.
+                            player.voiceId = undefined;
                             await player.destroy({ reason: DestroyReasons.VoiceChannelLeft });
                             return;
                         }

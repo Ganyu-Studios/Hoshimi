@@ -626,10 +626,11 @@ export interface HoshimiEvents {
      */
     playerResumed: [player: PlayerStructure, track: TrackStructure | null];
     /**
-     * Emitted when the player is disconnected from the voice channel.
+     * Emitted once when the player leaves its voice channel, on its own or because the bot was kicked.
      * @param {PlayerStructure} player The player that was disconnected.
+     * @param {string} oldChannelId The voice channel id the player was in.
      */
-    playerDisconnect: [player: PlayerStructure];
+    playerDisconnect: [player: PlayerStructure, oldChannelId: string];
     /**
      * Emitted when the player is moved to a different voice channel.
      * @param {PlayerStructure} player The player that was moved.

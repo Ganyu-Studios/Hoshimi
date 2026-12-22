@@ -238,7 +238,8 @@ export class PlayerVoiceState {
      * ```
      */
     public async disconnect(): Promise<void> {
-        if (!this.player.voiceId) return;
+        const oldChannelId: string | undefined = this.player.voiceId;
+        if (!oldChannelId) return;
 
         this.player.voiceId = undefined;
 
@@ -246,7 +247,7 @@ export class PlayerVoiceState {
 
         this.player.manager.debug(DebugLevels.Player, `[Player] -> [Disconnect] Player disconnected for guild: ${this.player.guildId}`);
 
-        this.player.manager.emit(EventNames.PlayerDisconnect, this.player);
+        this.player.manager.emit(EventNames.PlayerDisconnect, this.player, oldChannelId);
 
         this.player.connected = false;
     }
