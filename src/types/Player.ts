@@ -172,6 +172,30 @@ export interface DisconnectPlayerActions {
      * @default false
      */
     autoReconnect?: boolean;
+    /**
+     * Joins the voice channel again when Discord closes the voice connection for a reason that a new
+     * connection fixes: an invalid session, a session timeout or a crashed voice server.
+     * @type {VoiceRecoveryOptions | undefined}
+     */
+    voiceRecovery?: VoiceRecoveryOptions;
+}
+
+/**
+ * The options for joining the voice channel again after the voice connection closed.
+ */
+export interface VoiceRecoveryOptions {
+    /**
+     * The amount of attempts before `playerError` is emitted instead. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * How long an attempt counts, in milliseconds.
+     * @type {number | undefined}
+     * @default 60000
+     */
+    threshold?: number;
 }
 
 /**

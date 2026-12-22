@@ -125,6 +125,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         onDisconnect: {
             autoDestroy: false,
             autoReconnect: false,
+            voiceRecovery: {
+                maxAmount: 0,
+                threshold: 60000,
+            },
         },
         onError: {
             autoDestroy: false,

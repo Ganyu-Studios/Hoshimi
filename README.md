@@ -191,6 +191,15 @@ new Hoshimi({ playerOptions: { autoSkip: false } /* ... */ });
 hoshimi.on(EventNames.TrackEnd, (player) => player.play({ track: pickNext(player) }));
 ```
 
+### Voice recovery
+
+Joins the voice channel again when Discord drops the voice connection for a reason that a new connection
+fixes. It never rejoins after a kick or a deleted channel, and emits `playerError` when it gives up:
+
+```typescript
+new Hoshimi({ playerOptions: { onDisconnect: { voiceRecovery: { maxAmount: 3 } } } /* ... */ });
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

@@ -1,3 +1,4 @@
+import { PlayerError } from "../../classes/Errors";
 import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import {
@@ -498,6 +499,19 @@ export async function lyricsNotFound(this: PlayerStructure, payload: LyricsNotFo
 }
 
 /**
+ * The Discord voice close codes that joining again fixes: session no longer valid, session timeout and
+ * voice server crashed. After the others Discord asks not to reconnect, or the same error would repeat.
+ * @type {readonly number[]}
+ */
+const RecoverableVoiceCodes: readonly number[] = [4006, 4009, 4015];
+
+/**
+ * When each player tried to recover its voice connection.
+ * @type {WeakMap<PlayerStructure, number[]>}
+ */
+const voiceAttempts: WeakMap<PlayerStructure, number[]> = new WeakMap();
+
+/**
  * The websocket closed event.
  * @param {PlayerStructure} this The player that emitted the event.
  * @param {WebSocketClosedEvent} payload The payload of the event.
@@ -509,6 +523,30 @@ export async function socketClosed(this: PlayerStructure, payload: WebSocketClos
         DebugLevels.Player,
         `[Player] -> [Socket] The socket has closed: ${this.guildId} | Code: ${payload.code} | Reason: ${payload.reason} | ByRemote: ${payload.byRemote}`,
     );
+
+    const { maxAmount, threshold } = this.manager.options.playerOptions.onDisconnect.voiceRecovery;
+    if (!maxAmount || !RecoverableVoiceCodes.includes(payload.code) || this.destroyed) return;
+
+    // Cleared when the bot leaves, is kicked or loses its channel: none of those is undone here.
+    if (!this.voiceId) return;
+
+    const times: number[] = voiceAttempts.get(this) ?? [];
+    voiceAttempts.set(this, times);
+
+    if (reachesLimit(times, maxAmount + 1, threshold)) {
+        this.manager.emit(
+            EventNames.PlayerError,
+            this,
+            new PlayerError(`The voice connection could not be recovered after ${maxAmount} attempts. Close code: ${payload.code}`),
+        );
+        return;
+    }
+
+    try {
+        await this.voice.setState();
+    } catch (error) {
+        this.manager.emit(EventNames.PlayerError, this, error);
+    }
 }
 
 /**

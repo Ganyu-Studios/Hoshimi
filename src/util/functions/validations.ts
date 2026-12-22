@@ -108,6 +108,13 @@ function validateManagerOptions(options: HoshimiOptions): void {
         if (typeof options.playerOptions.autoSkip !== "undefined" && typeof options.playerOptions.autoSkip !== "boolean")
             throw new OptionError("The manager option 'options.playerOptions.autoSkip' must be a boolean.");
 
+        if (isPlainObject(options.playerOptions.onDisconnect?.voiceRecovery)) {
+            const { maxAmount, threshold } = options.playerOptions.onDisconnect.voiceRecovery;
+
+            assertNonNegativeInteger(maxAmount, "options.playerOptions.onDisconnect.voiceRecovery.maxAmount");
+            assertNonNegativeInteger(threshold, "options.playerOptions.onDisconnect.voiceRecovery.threshold");
+        }
+
         if (isPlainObject(options.playerOptions.onError)) {
             if (
                 typeof options.playerOptions.onError.autoDestroy !== "undefined" &&
