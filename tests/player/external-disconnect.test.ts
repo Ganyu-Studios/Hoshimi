@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { EventNames } from "../../src/types/Manager";
+import { DestroyReasons, EventNames } from "../../src/types/Manager";
 import { createRealManager, createRealNode, createRealPlayer } from "../helpers";
 
 function setup(onDisconnect = {}) {
@@ -50,13 +50,37 @@ describe("playerDisconnect", () => {
         expect(disconnected.mock.invocationCallOrder[0]).toBeLessThan(destroyed.mock.invocationCallOrder[0]!);
     });
 
-    it("is emitted once with autoReconnect, which still rejoins", async () => {
+    it("is not emitted with autoReconnect, which rejoins", async () => {
         const { player, disconnected, left } = setup({ autoReconnect: true });
         await left();
 
-        expect(disconnected.mock.calls).toEqual([[player, "voice-1"]]);
+        expect(disconnected).not.toHaveBeenCalled();
         expect(player.voiceId).toBe("voice-1");
         expect(player.connected).toBe(true);
+    });
+
+    it("is emitted once when autoReconnect cannot rejoin", async () => {
+        const { player, disconnected, left } = setup({ autoReconnect: true });
+        vi.spyOn(player, "connect").mockRejectedValueOnce(new Error("no permission"));
+        await left();
+
+        expect(disconnected.mock.calls).toEqual([[player, "voice-1"]]);
+        expect(player.destroyed).toBe(true);
+    });
+
+    it.each([
+        ["without options", {}, DestroyReasons.Stop],
+        ["with autoDestroy", { autoDestroy: true }, DestroyReasons.VoiceChannelLeft],
+    ])("is emitted once when a listener destroys the player, %s", async (_, options, reason) => {
+        const { manager, player, disconnected, left } = setup(options);
+        const destroyed = vi.fn();
+        manager.on(EventNames.PlayerDestroy, destroyed);
+        disconnected.mockImplementation(() => player.destroy());
+        await left();
+        await vi.waitFor(() => expect(destroyed).toHaveBeenCalled());
+
+        expect(disconnected.mock.calls).toEqual([[player, "voice-1"]]);
+        expect(destroyed.mock.calls).toEqual([[player, reason]]);
     });
 
     it("is not emitted when another member leaves", async () => {

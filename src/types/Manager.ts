@@ -689,7 +689,8 @@ export interface HoshimiEvents {
      */
     playerStalled: [player: PlayerStructure, track: TrackStructure, position: number];
     /**
-     * Emitted once when the player leaves its voice channel, on its own or because the bot was kicked.
+     * Emitted once when the player leaves its voice channel, on its own or because the bot was kicked. Not
+     * emitted while `onDisconnect.autoReconnect` brings it back.
      * @param {PlayerStructure} player The player that was disconnected.
      * @param {string} oldChannelId The voice channel id the player was in.
      */
