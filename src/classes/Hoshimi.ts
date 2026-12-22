@@ -580,8 +580,6 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
 
             const { current } = player.queue;
             if (current) await player.play({ track: current, position, paused, noReplace: true });
-
-            player.paused = paused;
         } catch (error) {
             await player.destroy();
             throw error;

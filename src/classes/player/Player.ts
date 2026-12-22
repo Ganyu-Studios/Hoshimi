@@ -474,7 +474,7 @@ export class Player {
         // rebuilt below from the resolved current track.
         const { noReplace, track: _, ...playerOptions } = options;
 
-        await this.updatePlayer({
+        const remote: LavalinkPlayer | null = await this.updatePlayer({
             noReplace,
             playerOptions: {
                 ...playerOptions,
@@ -485,6 +485,12 @@ export class Player {
                 },
             },
         });
+
+        // The node ignores the request when it already has a track, and stays paused if it was.
+        if (noReplace && remote?.paused) {
+            this.paused = true;
+            this.playing = false;
+        }
 
         await this.queue.utils.save();
 

@@ -210,10 +210,8 @@ async function queueEnd(
 export async function trackStart(this: PlayerStructure, payload: TrackStartEvent): Promise<void> {
     if (isPlayerGone(this, PlayerScope.Start)) return;
 
-    if (!(await this.data.get("internal_nodeChange"))) {
-        this.paused = false;
-        this.playing = true;
-    }
+    // A track can start paused: `paused` was already set by the update that started it.
+    this.playing = !this.paused;
 
     if (this.queue.current) await this.queue.utils.save();
 

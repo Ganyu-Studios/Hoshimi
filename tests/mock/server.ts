@@ -169,6 +169,13 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
         server.players.set(guildId, player);
 
         const { track, ...state } = body;
+
+        // Like Lavalink: a new track resumes the player unless told otherwise, and an ignored one changes nothing.
+        if (track) {
+            const isIgnored: boolean = noReplace && player.track !== null;
+            state.paused = isIgnored ? player.paused : (state.paused ?? false);
+        }
+
         Object.assign(player, state);
 
         if (track?.encoded === null) server.end(guildId, TrackEndReason.Stopped);

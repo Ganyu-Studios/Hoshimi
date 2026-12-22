@@ -53,7 +53,7 @@ describe("player event chain", () => {
 
     it("keeps running the next events of a player after one fails", async () => {
         const { player, queueEnd, nodeError, send, end } = setup();
-        vi.spyOn(player.data, "get").mockRejectedValueOnce(new Error("storage down"));
+        vi.spyOn(player.queue.utils, "save").mockRejectedValueOnce(new Error("storage down"));
 
         await Promise.all([send({ type: PlayerEventType.TrackStart, track: { encoded: "enc-A" } }), end()]);
 

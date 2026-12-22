@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { EventNames } from "../../src/types/Manager";
 import { LoopMode, type PlayerSnapshot } from "../../src/types/Player";
-import { connect, titles, until } from "../mock/harness";
+import { connect, next, titles, until } from "../mock/harness";
 
 const contexts: Awaited<ReturnType<typeof connect>>[] = [];
 
@@ -49,9 +50,12 @@ describe("player snapshots", () => {
     it("keeps a paused player paused", async () => {
         const snapshot = await save(true);
         const { manager, server } = await start();
-        await manager.restorePlayer(snapshot);
+        const started = next(manager, EventNames.TrackStart);
+        const player = await manager.restorePlayer(snapshot);
+        await started;
 
         expect(server.players.get("g")?.paused).toBe(true);
+        expect([player.isPaused(), player.isPlaying()]).toEqual([true, false]);
     });
 
     it("restores a player with nothing playing", async () => {
