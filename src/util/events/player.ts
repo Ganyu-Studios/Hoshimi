@@ -491,7 +491,7 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
             await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
             await player.connect();
 
-            if (track)
+            if (track && !(await isTakenOver.call(player, track, "the resume")))
                 await player.play({
                     track,
                     noReplace: false,

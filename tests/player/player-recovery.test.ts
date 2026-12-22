@@ -95,6 +95,66 @@ describe("resumeByLibrary", () => {
         expect(nodeError).toHaveBeenCalledOnce();
     });
 
+    it("sends nothing more for a player destroyed while it is resumed", async () => {
+        const { node, player } = setup();
+        vi.mocked(node.updatePlayer).mockImplementationOnce(async () => {
+            await player.destroy();
+            return null;
+        });
+
+        await resumeByLibrary(node, [player]);
+
+        expect(node.updatePlayer).toHaveBeenCalledOnce();
+    });
+
+    it("keeps a song played while it resumes", async () => {
+        const { node, player } = setup();
+        const T = track("T");
+        vi.mocked(node.updatePlayer).mockImplementationOnce(async () => {
+            await player.play({ track: T });
+            return null;
+        });
+
+        await resumeByLibrary(node, [player]);
+
+        expect(player.queue.current).toBe(T);
+    });
+
+    it("does not restart a track stopped while it resumes", async () => {
+        const { node, player } = setup();
+        await player.queue.add(track("B"));
+        vi.mocked(node.updatePlayer).mockImplementationOnce(async () => {
+            await player.stop({ destroy: false });
+            return null;
+        });
+
+        await resumeByLibrary(node, [player]);
+
+        expect(vi.mocked(node.updatePlayer).mock.calls.some(([data]) => data.playerOptions?.track)).toBe(false);
+        expect(player.queue.current).toBeNull();
+        expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual(["B"]);
+    });
+
+    it("can resume again when the node disconnects in the middle", async () => {
+        const { node, player } = setup();
+        player.lastPosition = 30_000;
+        vi.mocked(node.updatePlayer).mockRestore();
+        vi.mocked(node.rest.request).mockImplementationOnce(async () => {
+            node.state = State.Idle;
+            return null;
+        });
+
+        await resumeByLibrary(node, [player]);
+        node.state = State.Connected;
+        await resumeByLibrary(node, [player]);
+
+        const played = vi
+            .mocked(node.rest.request)
+            .mock.calls.map(([options]) => options.body as Record<string, unknown>)
+            .filter((body) => body?.track);
+        expect(played).toEqual([expect.objectContaining({ position: 30_000, track: expect.objectContaining({ encoded: "enc-A" }) })]);
+    });
+
     it("resumes several players at once, but not all of them", async () => {
         const { node, players } = setup(50);
         const seen = trackConcurrency(node);
