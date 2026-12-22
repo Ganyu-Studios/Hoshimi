@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http";
 import { WebSocket } from "ws";
-import { DebugLevels, EventNames } from "../../types/Manager";
+import { DebugLevels, EventNames, MetricTypes } from "../../types/Manager";
 import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, WebsocketCloseCodes } from "../../types/Node";
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
@@ -353,7 +353,7 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
     } finally {
         if (received)
             this.nodeManager.manager.metric({
-                type: "message",
+                type: MetricTypes.Message,
                 node: this.id,
                 op: received.op,
                 event: received.op === OpCodes.Event ? received.type : undefined,

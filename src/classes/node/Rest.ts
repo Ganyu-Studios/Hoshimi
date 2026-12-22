@@ -1,5 +1,5 @@
 import type { Hoshimi } from "../..";
-import { DebugLevels } from "../../types/Manager";
+import { DebugLevels, MetricTypes } from "../../types/Manager";
 import type { UserAgent } from "../../types/Node";
 import {
     type FetchOptions,
@@ -195,7 +195,7 @@ export class Rest {
             clearTimeout(timeout);
 
             this.node.nodeManager.manager.metric({
-                type: "request",
+                type: MetricTypes.Request,
                 node: this.node.id,
                 method: options.method,
                 route: options.endpoint.replace(/(\/sessions\/)[^/]+/, "$1:sessionId").replace(/(\/players\/)[^/]+/, "$1:guildId"),

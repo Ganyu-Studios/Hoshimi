@@ -255,6 +255,20 @@ export enum DebugLevels {
 }
 
 /**
+ * The types of the metrics.
+ */
+export enum MetricTypes {
+    /**
+     * A request that was sent to a node.
+     */
+    Request = "request",
+    /**
+     * A message that was received from a node.
+     */
+    Message = "message",
+}
+
+/**
  * The events for the manager.
  */
 export enum EventNames {
@@ -826,9 +840,9 @@ export interface UrlFilterOptions {
 export interface RequestMetric {
     /**
      * The type of the metric.
-     * @type {"request"}
+     * @type {MetricTypes.Request}
      */
-    type: "request";
+    type: MetricTypes.Request;
     /**
      * The id of the node.
      * @type {string}
@@ -862,9 +876,9 @@ export interface RequestMetric {
 export interface MessageMetric {
     /**
      * The type of the metric.
-     * @type {"message"}
+     * @type {MetricTypes.Message}
      */
-    type: "message";
+    type: MetricTypes.Message;
     /**
      * The id of the node.
      * @type {string}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { HoshimiMetric } from "../../src/types/Manager";
+import { type HoshimiMetric, MetricTypes } from "../../src/types/Manager";
 import { connect, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;
@@ -22,8 +22,15 @@ describe("onMetric", () => {
         await node.getPlayers();
 
         expect(metrics).toEqual([
-            { type: "request", node: "node-1", method: "PATCH", route: "/sessions/:sessionId/players/:guildId", status: 200, duration },
-            { type: "request", node: "node-1", method: "GET", route: "/sessions/:sessionId/players", status: 200, duration },
+            {
+                type: MetricTypes.Request,
+                node: "node-1",
+                method: "PATCH",
+                route: "/sessions/:sessionId/players/:guildId",
+                status: 200,
+                duration,
+            },
+            { type: MetricTypes.Request, node: "node-1", method: "GET", route: "/sessions/:sessionId/players", status: 200, duration },
         ]);
     });
 
@@ -32,7 +39,7 @@ describe("onMetric", () => {
         context.server.intercept = () => 503;
         await expect(node.getPlayers()).rejects.toThrow();
 
-        expect(metrics).toMatchObject([{ type: "request", status: 503 }]);
+        expect(metrics).toMatchObject([{ type: MetricTypes.Request, status: 503 }]);
     });
 
     it("reports a request without an answer with no status", async () => {
@@ -40,17 +47,17 @@ describe("onMetric", () => {
         await context.server.stop();
         await expect(node.getPlayers()).rejects.toThrow();
 
-        expect(metrics.filter(({ type }) => type === "request")).toMatchObject([{ status: null }]);
+        expect(metrics.filter(({ type }) => type === MetricTypes.Request)).toMatchObject([{ status: null }]);
     });
 
     it("reports each message of a node once it is handled", async () => {
         const { metrics } = await start();
         const player = await context.createPlayer("g", ["A"]);
         await until(() => player.playing);
-        await until(() => metrics.some(({ type }) => type === "message"));
+        await until(() => metrics.some(({ type }) => type === MetricTypes.Message));
 
-        expect(metrics.filter(({ type }) => type === "message")).toEqual([
-            { type: "message", node: "node-1", op: "event", event: "TrackStartEvent", duration },
+        expect(metrics.filter(({ type }) => type === MetricTypes.Message)).toEqual([
+            { type: MetricTypes.Message, node: "node-1", op: "event", event: "TrackStartEvent", duration },
         ]);
     });
 

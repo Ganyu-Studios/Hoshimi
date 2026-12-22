@@ -173,7 +173,7 @@ Count and time the requests and messages of your nodes with the metrics library 
 ```typescript
 new Hoshimi({
     onMetric: (metric) => {
-        if (metric.type === "request") requestTime.observe({ route: metric.route, status: metric.status }, metric.duration);
+        if (metric.type === MetricTypes.Request) requestTime.observe({ route: metric.route, status: metric.status }, metric.duration);
     },
     /* ... */
 });
