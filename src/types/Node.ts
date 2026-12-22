@@ -3,10 +3,14 @@ import type { CustomizableSources } from "../registry/SourceRegistry";
 import type { FilterType } from "./Filters";
 import type { Awaitable, Hint, PickRequired, Prettify, SearchSource } from "./Manager";
 import type {
+    ChapterStartedEvent,
+    ChaptersLoadedEvent,
     LyricsFoundEvent,
     LyricsLineEvent,
     LyricsNotFoundEvent,
     PlayerUpdate,
+    SegmentSkippedEvent,
+    SegmentsLoadedEvent,
     TrackEndEvent,
     TrackExceptionEvent,
     TrackStartEvent,
@@ -1470,6 +1474,10 @@ export type LavalinkEventPayload =
     | LyricsFoundEvent
     | LyricsNotFoundEvent
     | LyricsLineEvent
+    | SegmentsLoadedEvent
+    | SegmentSkippedEvent
+    | ChaptersLoadedEvent
+    | ChapterStartedEvent
     | WebSocketClosedEvent;
 
 /**

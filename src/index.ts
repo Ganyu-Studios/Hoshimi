@@ -17,6 +17,7 @@ export * from "./classes/player/filters/Manager";
 
 // Exports related to player.
 export * from "./classes/player/Player";
+export * from "./classes/player/SponsorBlock";
 export * from "./classes/player/Voice";
 
 // Exports related to queue.

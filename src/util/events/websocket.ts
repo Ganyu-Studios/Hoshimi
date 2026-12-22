@@ -87,6 +87,18 @@ async function handlePlayerEvent(player: PlayerStructure, payload: PlayerEventPa
             return lyricsLine.call(player, payload);
 
         //
+        // Events related to the SponsorBlock plugin.
+        //
+        case PlayerEventType.SegmentsLoaded:
+            return void player.manager.emit(EventNames.SegmentsLoaded, player, player.queue.current, payload);
+        case PlayerEventType.SegmentSkipped:
+            return void player.manager.emit(EventNames.SegmentSkipped, player, player.queue.current, payload);
+        case PlayerEventType.ChaptersLoaded:
+            return void player.manager.emit(EventNames.ChaptersLoaded, player, player.queue.current, payload);
+        case PlayerEventType.ChapterStarted:
+            return void player.manager.emit(EventNames.ChapterStarted, player, player.queue.current, payload);
+
+        //
         // Events related to the websocket.
         //
         case PlayerEventType.WebsocketClosed:

@@ -31,6 +31,7 @@ import type { Hoshimi } from "../Hoshimi";
 import type { PlayerStorageAdapter } from "../storage/adapters/PlayerAdapter";
 import type { TrackResolvableStructure } from "../Track";
 import type { FilterManager } from "./filters/Manager";
+import { SponsorBlock } from "./SponsorBlock";
 import type { NullableVoiceChannelUpdate } from "./Voice";
 
 /**
@@ -276,6 +277,15 @@ export class Player {
         current: (skipSource): Promise<LyricsResult | null> => this.node.lyricsManager.current(this.guildId, skipSource),
         get: (track, skipSource): Promise<LyricsResult | null> => this.node.lyricsManager.get(track, skipSource),
     };
+
+    /**
+     * The segments the SponsorBlock plugin skips for the player.
+     * @type {SponsorBlock}
+     * @readonly
+     */
+    public get sponsorBlock(): SponsorBlock {
+        return new SponsorBlock(this);
+    }
 
     /**
      *

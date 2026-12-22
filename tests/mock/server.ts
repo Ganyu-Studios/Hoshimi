@@ -34,6 +34,8 @@ export interface MockLavalink {
     info: Record<string, unknown>;
     /** Runs before each request: return a status to fail it, or wait to slow it down. */
     intercept: ((request: MockRequest) => number | undefined | Promise<number | undefined>) | null;
+    /** Answers a request the mock does not know, such as the ones of a plugin. */
+    respond: ((request: MockRequest) => { status: number; body?: unknown } | undefined) | null;
     /** The options that point a node at this server, reconnecting quickly. */
     readonly options: NodeOptions;
     /** Answers a search. */
@@ -71,6 +73,7 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
         info: { sourceManagers: ["youtube", "http"], filters: ["timescale", "volume"], plugins: [] },
         intercept: null,
         load,
+        respond: null,
         get options() {
             const { port } = http.address() as AddressInfo;
             return { id: server.id, host: "127.0.0.1", port, password: "pass", retryAmount: 1_000, retryDelay: 10, retryBackoff: false };
@@ -131,6 +134,9 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
 
         const failure = await server.intercept?.(request);
         if (failure) return reply(failure, { timestamp: Date.now(), status: failure, error: "Error", message: "mock", path: url.pathname });
+
+        const answer = server.respond?.(request);
+        if (answer) return reply(answer.status, answer.body);
 
         if (url.pathname === "/v4/info") return reply(200, server.info);
         if (url.pathname === "/v4/loadtracks") return reply(200, server.load(url.searchParams.get("identifier") ?? ""));

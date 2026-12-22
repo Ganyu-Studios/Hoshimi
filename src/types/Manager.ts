@@ -16,12 +16,16 @@ import type {
     SearchQuery,
 } from "./Node";
 import type {
+    ChapterStartedEvent,
+    ChaptersLoadedEvent,
     HoshimiPlayerOptions,
     LyricsFoundEvent,
     LyricsLineEvent,
     LyricsNotFoundEvent,
     PlayerJSON,
     PlayerUpdate,
+    SegmentSkippedEvent,
+    SegmentsLoadedEvent,
     TrackEndEvent,
     TrackExceptionEvent,
     TrackStartEvent,
@@ -376,6 +380,22 @@ export enum EventNames {
      * Emitted when a line of lyrics is updated.
      */
     LyricsLine = "lyricsLine",
+    /**
+     * Emitted when the segments to skip of a track are loaded.
+     */
+    SegmentsLoaded = "segmentsLoaded",
+    /**
+     * Emitted when a segment of a track is skipped.
+     */
+    SegmentSkipped = "segmentSkipped",
+    /**
+     * Emitted when the chapters of a track are loaded.
+     */
+    ChaptersLoaded = "chaptersLoaded",
+    /**
+     * Emitted when a chapter of a track starts.
+     */
+    ChapterStarted = "chapterStarted",
 
     /**
      * Emitted when the queue ends.
@@ -720,6 +740,34 @@ export interface HoshimiEvents {
      * @param {LyricsLineEvent} payload The lyrics that were updated.
      */
     lyricsLine: [player: PlayerStructure, track: TrackStructure | null, payload: LyricsLineEvent];
+    /**
+     * Emitted when the segments to skip of a track are loaded.
+     * @param {PlayerStructure} player The player that emitted the event.
+     * @param {TrackStructure | null} track The current track.
+     * @param {SegmentsLoadedEvent} payload The payload of the event.
+     */
+    segmentsLoaded: [player: PlayerStructure, track: TrackStructure | null, payload: SegmentsLoadedEvent];
+    /**
+     * Emitted when a segment of a track is skipped.
+     * @param {PlayerStructure} player The player that emitted the event.
+     * @param {TrackStructure | null} track The current track.
+     * @param {SegmentSkippedEvent} payload The payload of the event.
+     */
+    segmentSkipped: [player: PlayerStructure, track: TrackStructure | null, payload: SegmentSkippedEvent];
+    /**
+     * Emitted when the chapters of a track are loaded.
+     * @param {PlayerStructure} player The player that emitted the event.
+     * @param {TrackStructure | null} track The current track.
+     * @param {ChaptersLoadedEvent} payload The payload of the event.
+     */
+    chaptersLoaded: [player: PlayerStructure, track: TrackStructure | null, payload: ChaptersLoadedEvent];
+    /**
+     * Emitted when a chapter of a track starts.
+     * @param {PlayerStructure} player The player that emitted the event.
+     * @param {TrackStructure | null} track The current track.
+     * @param {ChapterStartedEvent} payload The payload of the event.
+     */
+    chapterStarted: [player: PlayerStructure, track: TrackStructure | null, payload: ChapterStartedEvent];
 
     /**
      * Emitted when the queue ends.
