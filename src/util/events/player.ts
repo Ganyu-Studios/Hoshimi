@@ -1,3 +1,4 @@
+import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import {
     type LavalinkPlayerVoice,
@@ -17,6 +18,7 @@ import {
     type WebSocketClosedEvent,
 } from "../../types/Player";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
+import { TrackResolution } from "../functions/track";
 import { isPlayerGone, settlePlayers } from "../functions/utils";
 
 /**
@@ -394,6 +396,42 @@ export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): 
         DebugLevels.Node,
         `[Player] -> [Update] Player updated: ${player.guildId} | Position: ${payload.state.position} | Ping: ${payload.state.ping} | Connected: ${payload.state.connected}`,
     );
+
+    await resolveNext(player);
+}
+
+/**
+ * The tracks that were resolved ahead of time, or failed to. They are not tried again.
+ * @type {WeakSet<TrackResolvableStructure>}
+ */
+const triedTracks: WeakSet<TrackResolvableStructure> = new WeakSet();
+
+/**
+ *
+ * Resolve the next track of the queue when the current one is about to end.
+ * @param {PlayerStructure} player The player to check.
+ * @returns {Promise<void>}
+ */
+async function resolveNext(player: PlayerStructure): Promise<void> {
+    const { resolveAhead } = player.manager.options.queueOptions;
+    const { current, tracks } = player.queue;
+    const next: TrackResolvableStructure | undefined = tracks[0];
+
+    if (!resolveAhead || !current || current.info.isStream || player.loop === LoopMode.Track) return;
+    if (current.info.length - player.position > resolveAhead) return;
+    if (!next || !TrackResolution.isUnresolved(next) || triedTracks.has(next)) return;
+
+    triedTracks.add(next);
+
+    try {
+        const track: TrackStructure = await next.resolve(player);
+        if (player.destroyed || player.queue.tracks[0] !== next) return;
+
+        player.queue.tracks[0] = track;
+        await player.queue.utils.save();
+    } catch (error) {
+        player.manager.debug(DebugLevels.Player, `[Player] -> [Resolve] The next track could not be resolved ahead of time: ${error}`);
+    }
 }
 
 /**

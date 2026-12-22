@@ -156,6 +156,15 @@ await player.queue.dedupe();
 await player.queue.moveRange(10, 5, 0); // tracks 10 to 14 play next
 ```
 
+### Resolving the next track early
+
+Unresolved tracks are searched for when they start, which leaves a pause between songs. Search for the next
+one shortly before the current one ends instead:
+
+```typescript
+new Hoshimi({ queueOptions: { resolveAhead: 15_000 } /* ... */ });
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,
