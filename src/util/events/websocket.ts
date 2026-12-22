@@ -1,11 +1,11 @@
 import type { IncomingMessage } from "node:http";
 import { WebSocket } from "ws";
-import { DebugLevels, EventNames } from "../../types/Manager";
+import { DebugLevels, EventNames, MetricTypes } from "../../types/Manager";
 import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, WebsocketCloseCodes } from "../../types/Node";
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure } from "../../types/Structures";
-import { settlePlayers, stringify } from "../functions/utils";
+import { getSessionStore, settlePlayers, stringify } from "../functions/utils";
 import {
     lyricsFound,
     lyricsLine,
@@ -177,7 +177,7 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
 
         if (typeof moveOptions.filterBy === "function") {
             const nodes: NodeStructure[] = this.nodeManager.nodes.filter(
-                (node): boolean => node.state === State.Connected && node.id !== this.id,
+                (node): boolean => node.state === State.Connected && !node.draining && node.id !== this.id,
             );
 
             if (!nodes.length) {
@@ -188,7 +188,9 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
             } else {
                 const filterFn = moveOptions.filterBy;
 
-                targetNode = nodes.reduce((best, current): NodeStructure => {
+                const healthy: NodeStructure[] = nodes.filter((node): boolean => !node.breaker.isOpen);
+
+                targetNode = (healthy.length ? healthy : nodes).reduce((best, current): NodeStructure => {
                     const bestScore: number = filterFn(best);
                     const currentScore: number = filterFn(current);
 
@@ -257,9 +259,14 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
     if (Array.isArray(message)) message = Buffer.concat(message);
     else if (message instanceof ArrayBuffer) message = Buffer.from(message);
 
+    const startedAt: number = performance.now();
+    let received: LavalinkEventPayload | null = null;
+
     try {
         const payload: LavalinkEventPayload = JSON.parse(message.toString());
         if (!payload.op) return;
+
+        received = payload;
 
         this.nodeManager.manager.emit(EventNames.NodeRaw, this, payload);
 
@@ -329,6 +336,12 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                         );
 
                         await this.updateSession({ resuming, timeout });
+
+                        try {
+                            await getSessionStore.call(this)?.set(this.id, payload.sessionId);
+                        } catch (error) {
+                            this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+                        }
                     }
 
                     this.nodeManager.manager.debug(
@@ -343,7 +356,10 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                 const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
                 if (!player) return;
 
-                await enqueue(player, (): Promise<void> => handlePlayerEvent(player, payload));
+                await enqueue(player, async (): Promise<void> => {
+                    // A node can still report events of a player that has moved to another one.
+                    if (player.node === this) await handlePlayerEvent(player, payload);
+                });
 
                 break;
             }
@@ -357,6 +373,15 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
         this.nodeManager.manager.debug(DebugLevels.Node, () => `[Socket] -> [${this.id}]: Received payload: ${stringify(payload)}`);
     } catch (error) {
         this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    } finally {
+        if (received)
+            this.nodeManager.manager.metric({
+                type: MetricTypes.Message,
+                node: this.id,
+                op: received.op,
+                event: received.op === OpCodes.Event ? received.type : undefined,
+                duration: performance.now() - startedAt,
+            });
     }
 }
 

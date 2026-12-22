@@ -1,8 +1,8 @@
-import { OptionError } from "../../classes/Errors";
+import { OptionError, UrlFilterError } from "../../classes/Errors";
 import { QueueStorageAdapter } from "../../classes/storage/adapters/QueueAdapter";
 import { type ParsedQuery, SourceRegistry } from "../../registry/SourceRegistry";
-import type { HoshimiOptions, SearchSource } from "../../types/Manager";
-import type { NodeOptions, NodeSortFilter, SearchQuery, SourceName } from "../../types/Node";
+import type { HoshimiOptions, SearchSource, UrlFilterOptions } from "../../types/Manager";
+import type { NodeOptions, NodeSortFilter, SearchQuery, SessionStore, SourceName } from "../../types/Node";
 import type { PlayerOptions } from "../../types/Player";
 import { UrlRegex } from "../constants";
 import { isPlainObject } from "./utils";
@@ -67,6 +67,8 @@ function isNode(options: NodeOptions): boolean {
         typeof options.password === "string" &&
         (typeof options.id === "string" || typeof options.id === "undefined") &&
         (typeof options.secure === "boolean" || typeof options.secure === "undefined") &&
+        (typeof options.regions === "undefined" ||
+            (Array.isArray(options.regions) && options.regions.every((region): boolean => typeof region === "string"))) &&
         (typeof options.sessionId === "string" || typeof options.sessionId === "undefined") &&
         (options.retryAmount === Number.POSITIVE_INFINITY || isOptionalNonNegativeInteger(options.retryAmount)) &&
         isOptionalNonNegativeInteger(options.retryDelay) &&
@@ -90,6 +92,24 @@ function validateManagerOptions(options: HoshimiOptions): void {
         throw new OptionError("The manager option 'options.sendPayload' must be a vaid function.");
     if (typeof options.defaultSearchSource !== "undefined" && !SourceRegistry.isRegistered(options.defaultSearchSource))
         throw new OptionError("The manager option 'options.defaultSearchSource' Must be a valid search source.");
+
+    if (isPlainObject(options.searchCache)) {
+        const { ttl, maxSize, storage } = options.searchCache;
+
+        assertNonNegativeInteger(ttl, "options.searchCache.ttl");
+        assertNonNegativeInteger(maxSize, "options.searchCache.maxSize");
+
+        if (typeof storage !== "undefined" && (typeof storage?.get !== "function" || typeof storage.set !== "function"))
+            throw new OptionError("The manager option 'options.searchCache.storage' must have a 'get' and a 'set' function.");
+    }
+
+    if (isPlainObject(options.urlFilter))
+        for (const list of ["allow", "block"] as const)
+            if (!(options.urlFilter[list] ?? []).every((entry): boolean => typeof entry === "string" || entry instanceof RegExp))
+                throw new OptionError(`The manager option 'options.urlFilter.${list}' must only have strings and regular expressions.`);
+
+    if (typeof options.onMetric !== "undefined" && typeof options.onMetric !== "function")
+        throw new OptionError("The manager option 'options.onMetric' must be a function.");
 
     if (isPlainObject(options.queueOptions)) {
         assertNonNegativeInteger(options.queueOptions.maxHistory, "options.queueOptions.maxHistory");
@@ -152,6 +172,12 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 typeof options.nodeOptions.sessionOptions.resumeFn !== "function"
             )
                 throw new OptionError("The manager option 'options.nodeOptions.sessionOptions.resumeFn' must be a function.");
+
+            const store: SessionStore | undefined = options.nodeOptions.sessionOptions.store;
+            if (typeof store !== "undefined" && (typeof store?.get !== "function" || typeof store.set !== "function"))
+                throw new OptionError(
+                    "The manager option 'options.nodeOptions.sessionOptions.store' must have a 'get' and a 'set' function.",
+                );
         }
 
         if (isPlainObject(options.nodeOptions.moveOptions)) {
@@ -168,6 +194,11 @@ function validateManagerOptions(options: HoshimiOptions): void {
             }
         }
 
+        if (isPlainObject(options.nodeOptions.breaker)) {
+            assertNonNegativeInteger(options.nodeOptions.breaker.maxAmount, "options.nodeOptions.breaker.maxAmount");
+            assertNonNegativeInteger(options.nodeOptions.breaker.delay, "options.nodeOptions.breaker.delay");
+        }
+
         if (isPlainObject(options.nodeOptions.heartbeatOptions)) {
             assertNonNegativeInteger(options.nodeOptions.heartbeatOptions.interval, "options.nodeOptions.heartbeatOptions.interval");
         }
@@ -178,6 +209,15 @@ function validateManagerOptions(options: HoshimiOptions): void {
 
     if (isPlainObject(options.restOptions)) {
         assertNonNegativeInteger(options.restOptions.restTimeout, "options.restOptions.restTimeout");
+
+        if (isPlainObject(options.restOptions.retry)) {
+            const { maxAmount = 0, delay } = options.restOptions.retry;
+
+            assertNonNegativeInteger(maxAmount, "options.restOptions.retry.maxAmount");
+            assertNonNegativeInteger(delay, "options.restOptions.retry.delay");
+
+            if (maxAmount > 10) throw new OptionError("The manager option 'options.restOptions.retry.maxAmount' must be 10 or less.");
+        }
     }
 }
 
@@ -225,6 +265,9 @@ function validatePlayerOptions(options: PlayerOptions): void {
     if (typeof options.textId !== "undefined" && typeof options.textId !== "string")
         throw new OptionError("The player option 'options.textId' Must be a string.");
 
+    if (typeof options.region !== "undefined" && typeof options.region !== "string")
+        throw new OptionError("The player option 'options.region' must be a string.");
+
     if (typeof options.selfDeaf !== "undefined" && typeof options.selfDeaf !== "boolean")
         throw new OptionError("The player option 'options.selfDeaf' Must be a boolean.");
     if (typeof options.selfMute !== "undefined" && typeof options.selfMute !== "boolean")
@@ -249,6 +292,30 @@ function validateSource(type: SearchSource | SourceName | string): SearchSource 
 }
 
 /**
+ *
+ * Refuse a link that the `urlFilter` option does not allow.
+ * @param {string} identifier The identifier that would be sent to the node.
+ * @param {Required<UrlFilterOptions>} filter The links to allow and to refuse.
+ * @returns {void}
+ * @throws {UrlFilterError} If the link is not allowed.
+ */
+function validateUrl(identifier: string, { allow, block }: Required<UrlFilterOptions>): void {
+    if (!allow.length && !block.length) return;
+
+    // Anywhere in the identifier, since a source prefix can come before the link.
+    const url: string | undefined = identifier.match(/[a-z][a-z\d+.-]*:\/\/.*/i)?.[0];
+    if (!url) return;
+
+    const host: string = URL.canParse(url) ? new URL(url).hostname.toLowerCase().replace(/\.$/, "") : "";
+    if (!host) throw new UrlFilterError(url);
+
+    const matches = (entry: string | RegExp): boolean =>
+        typeof entry === "string" ? `.${host}`.endsWith(`.${entry.toLowerCase()}`) : url.search(entry) !== -1;
+
+    if (block.some(matches) || (allow.length && !allow.some(matches))) throw new UrlFilterError(url);
+}
+
+/**
  * A collection of option/query validators for Hoshimi. Grouped here (rather than scattered as loose
  * exports) so validation lives in one place; the internal `isNode` helper stays module-private.
  * @constant
@@ -258,4 +325,5 @@ export const Validations = {
     validateQuery,
     validatePlayerOptions,
     validateSource,
+    validateUrl,
 } as const;

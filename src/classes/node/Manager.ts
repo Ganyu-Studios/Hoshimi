@@ -1,5 +1,5 @@
 import { EventNames, type NodeIdentifier } from "../../types/Manager";
-import { type NodeOptions, type NodeSortFilter, NodeSortTypes, State } from "../../types/Node";
+import { type LavalinkSearchResponse, type NodeOptions, type NodeSortFilter, NodeSortTypes, State } from "../../types/Node";
 import { type NodeStructure, Structures } from "../../types/Structures";
 import { Collection } from "../../util/collection";
 import { NodeManagerError } from "../Errors";
@@ -30,6 +30,13 @@ export class NodeManager {
      * @readonly
      */
     readonly nodes: Collection<string, NodeStructure> = new Collection<string, NodeStructure>();
+
+    /**
+     * The searches that are being answered, only used while `searchCache` is enabled.
+     * @type {Map<string, Promise<LavalinkSearchResponse | null>>}
+     * @readonly
+     */
+    readonly searches: Map<string, Promise<LavalinkSearchResponse | null>> = new Map();
 
     /**
      *
@@ -188,6 +195,8 @@ export class NodeManager {
     /**
      *
      * Get the least used node.
+     * @param {NodeSortFilter} [sortType=NodeSortTypes.Penalties] How to compare the nodes.
+     * @param {string} [region] A voice region. Its nodes are preferred, and every node is used when it has none.
      * @returns {NodeStructure} The least used node.
      * @example
      * ```ts
@@ -199,11 +208,20 @@ export class NodeManager {
      * }
      * ```
      */
-    public getLeastUsed(sortType: NodeSortFilter = NodeSortTypes.Penalties): NodeStructure {
-        const nodes: NodeStructure[] = this.nodes.filter((node): boolean => node.state === State.Connected);
+    public getLeastUsed(sortType: NodeSortFilter = NodeSortTypes.Penalties, region?: string): NodeStructure {
+        const nodes: NodeStructure[] = this.nodes.filter((node): boolean => node.state === State.Connected && !node.draining);
         if (!nodes.length) throw new NodeManagerError("No connected nodes available.");
 
-        if (typeof sortType === "function") return nodes.reduce((a, b): NodeStructure => (sortType(a) < sortType(b) ? a : b));
+        // A failing node is still better than none.
+        const healthy: NodeStructure[] = nodes.filter((node): boolean => !node.breaker.isOpen);
+        const usable: NodeStructure[] = healthy.length ? healthy : nodes;
+
+        const isNearby = (node: NodeStructure): boolean =>
+            node.options.regions.some((name): boolean => name.toLowerCase() === region?.toLowerCase());
+        const nearby: NodeStructure[] = region ? usable.filter(isNearby) : [];
+        const candidates: NodeStructure[] = nearby.length ? nearby : usable;
+
+        if (typeof sortType === "function") return candidates.reduce((a, b): NodeStructure => (sortType(a) < sortType(b) ? a : b));
 
         const sortFilters: Record<NodeSortTypes, SortFunction> = {
             [NodeSortTypes.Players]: (node): number => node.stats?.players ?? 0,
@@ -217,7 +235,7 @@ export class NodeManager {
 
         const filter: SortFunction = sortFilters[sortType];
 
-        return nodes.reduce((a, b): NodeStructure => (filter(a) < filter(b) ? a : b));
+        return candidates.reduce((a, b): NodeStructure => (filter(a) < filter(b) ? a : b));
     }
 
     /**
