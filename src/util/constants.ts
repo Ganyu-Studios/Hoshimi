@@ -138,6 +138,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         storage: undefined,
         maxHistory: 25,
         autoPlay: false,
+        resolveAhead: 0,
     },
     playerOptions: {
         requesterFn,

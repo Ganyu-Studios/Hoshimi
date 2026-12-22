@@ -287,6 +287,38 @@ new Hoshimi({
 });
 ```
 
+### Editing the queue
+
+`player.queue.tracks` is a plain array, so `find` and `filter` work on it. To change the queue, these save it
+and emit `queueUpdate` once:
+
+```typescript
+await player.queue.remove((track) => track.info.author === "Artist");
+await player.queue.dedupe();
+await player.queue.moveRange(10, 5, 0); // tracks 10 to 14 play next
+```
+
+### Resolving the next track early
+
+Unresolved tracks are searched for when they start, which leaves a pause between songs. Search for the next
+one shortly before the current one ends instead:
+
+```typescript
+new Hoshimi({ queueOptions: { resolveAhead: 15_000 } /* ... */ });
+```
+
+### Saving and restoring players
+
+Save a player before the bot stops, and rebuild it afterwards with its queue, position, volume, filters,
+loop mode and voice channel:
+
+```typescript
+const snapshot = JSON.stringify(player.snapshot());
+
+// After the restart, once a node is ready:
+await hoshimi.restorePlayer(JSON.parse(snapshot));
+```
+
 ### Keeping search results
 
 Answer repeated searches from memory, and send identical searches made at the same time once:

@@ -113,6 +113,7 @@ function validateManagerOptions(options: HoshimiOptions): void {
 
     if (isPlainObject(options.queueOptions)) {
         assertNonNegativeInteger(options.queueOptions.maxHistory, "options.queueOptions.maxHistory");
+        assertNonNegativeInteger(options.queueOptions.resolveAhead, "options.queueOptions.resolveAhead");
 
         if (typeof options.queueOptions.autoplayFn !== "undefined" && typeof options.queueOptions.autoplayFn !== "function")
             throw new OptionError("The manager option 'options.queueOptions.autoplayFn' must be a function.");

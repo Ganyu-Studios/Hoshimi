@@ -57,6 +57,9 @@ export function updatePlayerState(node: NodeStructure, data: Partial<UpdatePlaye
         if (typeof data.playerOptions.paused === "boolean") {
             player.paused = data.playerOptions.paused;
             player.playing = !data.playerOptions.paused;
+        } else if (data.playerOptions.track) {
+            // The node resumes a paused player when it gets a new track.
+            player.paused = false;
         }
 
         if (typeof data.playerOptions.volume === "number") player.volume = data.playerOptions.volume;

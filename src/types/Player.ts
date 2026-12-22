@@ -764,6 +764,72 @@ export interface PlayerVoice {
 }
 
 /**
+ * Everything needed to rebuild a player, safe to store as JSON.
+ */
+export interface PlayerSnapshot {
+    /**
+     * The version of the format, so a snapshot saved by another release is not misread.
+     * @type {1}
+     */
+    version: 1;
+    /**
+     * The guild id of the player.
+     * @type {string}
+     */
+    guildId: string;
+    /**
+     * The voice channel id of the player.
+     * @type {string}
+     */
+    voiceId: string;
+    /**
+     * The text channel id of the player.
+     * @type {string | undefined}
+     */
+    textId?: string;
+    /**
+     * Whether the player is deafened.
+     * @type {boolean}
+     */
+    selfDeaf: boolean;
+    /**
+     * Whether the player is muted.
+     * @type {boolean}
+     */
+    selfMute: boolean;
+    /**
+     * The volume of the player.
+     * @type {number}
+     */
+    volume: number;
+    /**
+     * The loop mode of the player.
+     * @type {LoopMode}
+     */
+    loop: LoopMode;
+    /**
+     * Whether the player is paused.
+     * @type {boolean}
+     */
+    paused: boolean;
+    /**
+     * The position of the current track in milliseconds.
+     * @type {number}
+     */
+    position: number;
+    /**
+     * The filters of the player.
+     * @type {FilterSettings}
+     */
+    filters: FilterSettings;
+    /**
+     * The current track, the queue and the history.
+     * @type {QueueJSON}
+     */
+    queue: QueueJSON;
+}
+
+/**
  * The JSON representation of the player.
  */
 export interface PlayerJSON {

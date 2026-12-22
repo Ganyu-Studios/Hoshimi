@@ -34,6 +34,13 @@ export interface HoshimiQueueOptions {
      */
     autoPlay?: boolean;
     /**
+     * How long before the end of a track the next one is resolved, in milliseconds, so it starts without a
+     * pause. Checked when the node reports the position, every 5 seconds by default. Set to 0 to disable.
+     * @type {number}
+     * @default 0
+     */
+    resolveAhead?: number;
+    /**
      * The storage manager to use for the queue.
      * @type {QueueStorageAdapter}
      * @default {QueueMemoryStorage}
