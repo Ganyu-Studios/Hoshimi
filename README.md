@@ -174,6 +174,20 @@ and used again once it answers. When it is the only node left, it is still used:
 new Hoshimi({ nodeOptions: { breaker: { maxAmount: 5, delay: 30_000 } } /* ... */ });
 ```
 
+### Choosing nodes by region
+
+Give each node the voice regions it is close to, and each player the region of its channel. When no node
+of that region is available, every node is considered:
+
+```typescript
+const nodes = [
+    { host: "eu.example.com", port: 2333, password: "youshallnotpass", regions: ["rotterdam", "frankfurt"] },
+    { host: "us.example.com", port: 2333, password: "youshallnotpass", regions: ["us-east"] },
+];
+
+hoshimi.createPlayer({ guildId, voiceId, region: channel.rtcRegion ?? undefined });
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

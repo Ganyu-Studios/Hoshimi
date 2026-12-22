@@ -1118,6 +1118,13 @@ export interface NodeOptions {
      */
     retryDelayMax?: number;
     /**
+     * The Discord voice regions the node is close to, such as `rotterdam`. Players created with one of them
+     * as their `region` prefer this node.
+     * @type {string[]}
+     * @default []
+     */
+    regions?: string[];
+    /**
      * The session id of the node.
      * @type {string}
      */

@@ -67,6 +67,8 @@ function isNode(options: NodeOptions): boolean {
         typeof options.password === "string" &&
         (typeof options.id === "string" || typeof options.id === "undefined") &&
         (typeof options.secure === "boolean" || typeof options.secure === "undefined") &&
+        (typeof options.regions === "undefined" ||
+            (Array.isArray(options.regions) && options.regions.every((region): boolean => typeof region === "string"))) &&
         (typeof options.sessionId === "string" || typeof options.sessionId === "undefined") &&
         (options.retryAmount === Number.POSITIVE_INFINITY || isOptionalNonNegativeInteger(options.retryAmount)) &&
         isOptionalNonNegativeInteger(options.retryDelay) &&
@@ -238,6 +240,9 @@ function validatePlayerOptions(options: PlayerOptions): void {
     if (typeof options.voiceId !== "string") throw new OptionError("The player option 'options.voiceId' Must be a string.");
     if (typeof options.textId !== "undefined" && typeof options.textId !== "string")
         throw new OptionError("The player option 'options.textId' Must be a string.");
+
+    if (typeof options.region !== "undefined" && typeof options.region !== "string")
+        throw new OptionError("The player option 'options.region' must be a string.");
 
     if (typeof options.selfDeaf !== "undefined" && typeof options.selfDeaf !== "boolean")
         throw new OptionError("The player option 'options.selfDeaf' Must be a boolean.");

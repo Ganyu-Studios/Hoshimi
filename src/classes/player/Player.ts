@@ -231,7 +231,7 @@ export class Player {
         const node: NodeStructure | undefined =
             typeof this.options.node === "string" ? this.manager.nodeManager.get(this.options.node) : this.options.node;
 
-        this.node = node && !node.draining ? node : this.manager.nodeManager.getLeastUsed();
+        this.node = node && !node.draining ? node : this.manager.nodeManager.getLeastUsed(undefined, options.region);
 
         Validations.validatePlayerOptions(this.options);
 

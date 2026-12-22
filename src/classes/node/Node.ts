@@ -197,6 +197,7 @@ export class Node {
         this.options = {
             ...options,
             sessionId: options.sessionId ?? "",
+            regions: options.regions ?? [],
             id: options.id ?? `${options.host}:${options.port}`,
             restTimeout: options.restTimeout ?? nodeManager.manager.options.restOptions.restTimeout ?? 10000,
             secure: options.secure ?? false,

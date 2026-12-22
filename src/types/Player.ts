@@ -450,6 +450,11 @@ export interface PlayerOptions {
      * @type {NodeIdentifier}
      */
     node?: NodeIdentifier;
+    /**
+     * Voice region of the channel. A node with it in its `regions` is preferred when no `node` is given.
+     * @type {string | undefined}
+     */
+    region?: string;
 }
 
 /**
