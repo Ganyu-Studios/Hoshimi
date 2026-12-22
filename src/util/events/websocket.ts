@@ -331,7 +331,10 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                 const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
                 if (!player) return;
 
-                await enqueue(player, (): Promise<void> => handlePlayerEvent(player, payload));
+                await enqueue(player, async (): Promise<void> => {
+                    // A node can still report events of a player that has moved to another one.
+                    if (player.node === this) await handlePlayerEvent(player, payload);
+                });
 
                 break;
             }
