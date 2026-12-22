@@ -2,7 +2,7 @@ import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type WebSocket, WebSocketServer } from "ws";
-import type { NodeOptions } from "../../src/types/Node";
+import { type NodeOptions, OpCodes } from "../../src/types/Node";
 import { PlayerEventType, TrackEndReason } from "../../src/types/Player";
 
 export interface MockRequest {
@@ -72,7 +72,7 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
             current?.send(JSON.stringify(payload));
         },
         event(guildId, type, data = {}) {
-            server.send({ op: "event", guildId, type, ...data });
+            server.send({ op: OpCodes.Event, guildId, type, ...data });
         },
         end(guildId, reason = TrackEndReason.Finished) {
             const player = server.players.get(guildId);
@@ -180,7 +180,7 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
                 server.players.clear();
                 session = `${server.id}-session-${++sessions}`;
             }
-            server.send({ op: "ready", resumed, sessionId: session });
+            server.send({ op: OpCodes.Ready, resumed, sessionId: session });
         });
     });
 

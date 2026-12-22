@@ -20,7 +20,7 @@ const RecoveryLimit = 20_000;
 const Latency = 10;
 
 /** A server that knows just enough of Lavalink for this script. */
-async function startServer() {
+async function startServer(OpCodes) {
     const sockets = new WebSocketServer({ noServer: true });
     const state = { socket: null, sessions: 0, latency: 0, playing: new Set() };
 
@@ -44,7 +44,7 @@ async function startServer() {
     http.on("upgrade", (request, socket, head) =>
         sockets.handleUpgrade(request, socket, head, (ws) => {
             state.socket = ws;
-            ws.send(JSON.stringify({ op: "ready", resumed: false, sessionId: `session${++state.sessions}` }));
+            ws.send(JSON.stringify({ op: OpCodes.Ready, resumed: false, sessionId: `session${++state.sessions}` }));
         }),
     );
     http.listen(0, "127.0.0.1");
@@ -70,16 +70,16 @@ const track = (id) => ({
 });
 
 async function measure(path) {
-    const { Hoshimi, Structures } = await import(pathToFileURL(resolve(path)).href);
-    const { state, port } = await startServer();
+    const { EventNames, Hoshimi, OpCodes, Structures } = await import(pathToFileURL(resolve(path)).href);
+    const { state, port } = await startServer(OpCodes);
     const manager = new Hoshimi({
         sendPayload: () => {},
         nodes: [{ id: "node", host: "127.0.0.1", port, password: "password", retryAmount: 100, retryDelay: 100 }],
         nodeOptions: { sessionOptions: { byLibrary: true } },
     });
-    manager.on("nodeError", () => {});
+    manager.on(EventNames.NodeError, () => {});
     manager.init({ id: "1", username: "benchmark" });
-    await once(manager, "nodeReady");
+    await once(manager, EventNames.NodeReady);
 
     const createPlayer = async (guildId) => {
         const player = manager.createPlayer({ guildId, voiceId: "voice" });
@@ -101,8 +101,8 @@ async function measure(path) {
     const memory = (process.memoryUsage().heapUsed - heap) / MemoryPlayers / 1024;
 
     let handled = 0;
-    const update = JSON.stringify({ op: "playerUpdate", guildId: "0", state: { position: 1, connected: true, time: 1, ping: 1 } });
-    const received = new Promise((done) => manager.on("playerUpdate", () => ++handled === Messages && done()));
+    const update = JSON.stringify({ op: OpCodes.PlayerUpdate, guildId: "0", state: { position: 1, connected: true, time: 1, ping: 1 } });
+    const received = new Promise((done) => manager.on(EventNames.PlayerUpdate, () => ++handled === Messages && done()));
     const startedAt = performance.now();
     for (let index = 0; index < Messages; index++) state.socket.send(update);
     await received;
