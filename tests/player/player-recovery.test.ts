@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { FilterType } from "../../src/types/Filters";
 import { EventNames } from "../../src/types/Manager";
-import { SourceNames } from "../../src/types/Node";
+import { SourceNames, State } from "../../src/types/Node";
 import { type PlayerStructure, Structures } from "../../src/types/Structures";
 import { resumeByLibrary } from "../../src/util/events/player";
 import { onClose } from "../../src/util/events/websocket";
@@ -147,6 +148,47 @@ describe("moving players off a closed node", () => {
         await onClose.call(node, 1006, "");
 
         expect(players.filter((player) => player.node !== target)).toEqual([players[0]]);
+    });
+
+    it.each([true, false])("keeps the volume and the filters (playing: %s)", async (playing) => {
+        const { manager, node, player } = setup();
+        const target = addTarget(manager);
+        target.info!.filters = [FilterType.Timescale];
+        player.volume = 40;
+        player.filterManager.data = { timescale: { speed: 1.2 } };
+        if (!playing) player.queue.current = null;
+
+        await onClose.call(node, 1006, "");
+
+        const sent = Object.assign({}, ...vi.mocked(target.updatePlayer).mock.calls.map(([data]) => data.playerOptions));
+        expect(sent).toMatchObject({ volume: 40, filters: { timescale: { speed: 1.2 } } });
+    });
+
+    it("leaves the players still waiting on their node when the target disconnects", async () => {
+        const { manager, node, players } = setup(20);
+        const target = addTarget(manager);
+        vi.mocked(target.updatePlayer).mockImplementation(async () => {
+            target.state = State.Idle;
+            return null;
+        });
+
+        await onClose.call(node, 1006, "");
+
+        expect(players.filter((player) => player.node === node)).toEqual(players.slice(10));
+        expect(players.every((player) => player.queue.current?.info.identifier === "A")).toBe(true);
+    });
+
+    it("skips a player destroyed while it waited its turn", async () => {
+        const { manager, node, players } = setup(20);
+        const target = addTarget(manager);
+        const last = players.at(-1)!;
+
+        const closing = onClose.call(node, 1006, "");
+        await last.destroy();
+        await closing;
+
+        expect(last.node).toBe(node);
+        expect(vi.mocked(target.updatePlayer).mock.calls.some(([data]) => data.guildId === last.guildId)).toBe(false);
     });
 
     it("leaves a player alone when the bot moved it while it waited its turn", async () => {
