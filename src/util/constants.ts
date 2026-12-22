@@ -93,6 +93,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     defaultSearchSource: SearchSources.Youtube,
     restOptions: {
         restTimeout: 10000,
+        retry: {
+            maxAmount: 0,
+            delay: 250,
+        },
     },
     nodeOptions: {
         userAgent: HoshimiAgent,

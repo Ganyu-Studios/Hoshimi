@@ -178,6 +178,15 @@ function validateManagerOptions(options: HoshimiOptions): void {
 
     if (isPlainObject(options.restOptions)) {
         assertNonNegativeInteger(options.restOptions.restTimeout, "options.restOptions.restTimeout");
+
+        if (isPlainObject(options.restOptions.retry)) {
+            const { maxAmount = 0, delay } = options.restOptions.retry;
+
+            assertNonNegativeInteger(maxAmount, "options.restOptions.retry.maxAmount");
+            assertNonNegativeInteger(delay, "options.restOptions.retry.delay");
+
+            if (maxAmount > 10) throw new OptionError("The manager option 'options.restOptions.retry.maxAmount' must be 10 or less.");
+        }
     }
 }
 

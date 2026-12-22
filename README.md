@@ -145,6 +145,15 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+### Repeating failed requests
+
+Repeats reads and deletions that failed because the node was busy or unreachable, with a growing delay.
+Player updates are never repeated, since that could start a song twice:
+
+```typescript
+new Hoshimi({ restOptions: { retry: { maxAmount: 3, delay: 250 } } /* ... */ });
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,
