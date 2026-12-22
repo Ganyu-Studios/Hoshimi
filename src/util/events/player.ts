@@ -496,7 +496,7 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
             const isResumable: boolean = !!track && !(await isTakenOver.call(player, track, "the resume"));
 
             // A move() during the requests above plays the track on the new node itself.
-            if (player.node !== node) return;
+            if (player.node !== node || (await player.data.get("internal_nodeChange"))) return;
 
             if (track && isResumable)
                 await player.play({
