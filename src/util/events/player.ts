@@ -17,7 +17,7 @@ import {
     type WebSocketClosedEvent,
 } from "../../types/Player";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { isPlayerGone, settlePlayers } from "../functions/utils";
+import { endedTracks, isPlayerGone, settlePlayers } from "../functions/utils";
 
 /**
  *
@@ -78,7 +78,7 @@ async function onEnd(this: PlayerStructure, repeat: boolean): Promise<void> {
  * @param {string} step What the handler would have done, for the debug line.
  * @returns {Promise<boolean>} True when the handler has to step back.
  */
-async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
+export async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
     if (this.destroyed || this.queue.current !== expected) {
         this.manager.debug(
             DebugLevels.Player,
@@ -115,7 +115,6 @@ async function queueEnd(
     track: TrackStructure | null,
     payload: TrackEndEvent | TrackStuckEvent | TrackExceptionEvent,
 ): Promise<void> {
-    if (await this.data.get("internal_nodeChange")) return;
     if (await isTakenOver.call(this, track, "the queue end")) return;
 
     // The queue is over: the playing state goes first, before any other await. Anything that runs while
@@ -204,7 +203,10 @@ export async function trackStart(this: PlayerStructure, payload: TrackStartEvent
  */
 export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): Promise<void> {
     if (isPlayerGone(this, PlayerScope.End)) return;
-    if (await this.data.get("internal_nodeChange")) return;
+
+    // Before anything is awaited, so a move() from here on does not play the ended track again.
+    if (this.queue.current && payload.reason !== TrackEndReason.Replaced && payload.track?.encoded === this.queue.current.encoded)
+        endedTracks.add(this.queue.current);
 
     // Playback was stopped by onError.autoStop; swallow the trailing TrackEnd so the queue isn't advanced.
     if (await this.data.get("internal_errorStopped")) {
@@ -379,7 +381,7 @@ export async function trackError(this: PlayerStructure, payload: TrackExceptionE
  */
 export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): Promise<void> {
     const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
-    if (!player) return;
+    if (!player || player.node !== this) return;
 
     const oldPlayer: PlayerJSON = player.toJSON();
 

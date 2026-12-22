@@ -4,7 +4,7 @@ import { DebugLevels, type DeepRequired, type RestOrArray } from "../../types/Ma
 import { State } from "../../types/Node";
 import type { PlayerScope } from "../../types/Player";
 import type { UpdatePlayerInfo } from "../../types/Rest";
-import type { NodeStructure, PlayerStructure } from "../../types/Structures";
+import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
 import type { PromiseWithResolvers } from "../../types/Utility";
 
 /**
@@ -59,6 +59,12 @@ export function updatePlayerState(node: NodeStructure, data: Partial<UpdatePlaye
         }
     }
 }
+
+/**
+ * The tracks that ended on their node and have not been played again.
+ * @type {WeakSet<TrackStructure>}
+ */
+export const endedTracks: WeakSet<TrackStructure> = new WeakSet();
 
 /**
  *

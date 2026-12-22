@@ -23,7 +23,8 @@ import {
 } from "../../types/Structures";
 import type { PromiseWithResolvers } from "../../types/Utility";
 import { LoopValues } from "../../util/constants";
-import { createResolver } from "../../util/functions/utils";
+import { isTakenOver } from "../../util/events/player";
+import { createResolver, endedTracks } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { PlayerError } from "../Errors";
 import type { Hoshimi } from "../Hoshimi";
@@ -362,6 +363,8 @@ export class Player {
 
         if (!this.queue.current) throw new PlayerError("No track to play.");
 
+        endedTracks.delete(this.queue.current);
+
         this.queue.current.userData = {
             requester: this.queue.current.requester,
             ...(options.track?.userData ?? {}),
@@ -540,7 +543,7 @@ export class Player {
         if (target.state !== State.Connected) throw new PlayerError("Target node is not connected.");
         if (target.id === this.node.id) return;
 
-        await this.data.set("internal_nodeChange", true);
+        const source: NodeStructure = this.node;
 
         try {
             if (this.queue.current || this.queue.size) {
@@ -558,15 +561,26 @@ export class Player {
             const voice: LavalinkPlayerVoice | null = this.voice.toNode();
             if (!voice) throw new PlayerError("Player voice connection data is incomplete.");
 
-            if (this.node.state === State.Connected) await this.node.destroyPlayer(this.guildId);
-
+            // Changed before the first await, so every command from here on reaches the new node.
             this.node = target;
+
+            await this.data.set("internal_nodeChange", true);
+
+            try {
+                if (source.state === State.Connected) await source.destroyPlayer(this.guildId);
+            } catch (error) {
+                this.node = source;
+                throw error;
+            }
+
+            if (this.destroyed || this.node !== target) return;
 
             await this.connect();
 
-            const playerOptions: LavalinkPlayOptions = { voice, volume: this.volume };
+            const playerOptions: LavalinkPlayOptions = { voice: this.voice.toNode() ?? voice, volume: this.volume };
 
-            if (current) {
+            // A play() during the move has sent its own track, and an ended track is not played again.
+            if (current && !endedTracks.has(current) && !(await isTakenOver.call(this, current, "the move"))) {
                 // `position`, not `lastPosition`: the latter is the last value the old node reported, up
                 // to a whole update interval behind. And without `paused` the new node always resumed.
                 playerOptions.position = this.position;
@@ -586,7 +600,7 @@ export class Player {
         } finally {
             // A failed move must not leave the flag behind: the track end
             // handlers ignore the player while it is set.
-            await this.data.delete("internal_nodeChange");
+            if (this.node === target) await this.data.delete("internal_nodeChange");
         }
     }
 
@@ -747,10 +761,16 @@ export class Player {
             return null;
         }
 
-        return this.node.updatePlayer({
+        const { node } = this;
+        const player: LavalinkPlayer | null = await node.updatePlayer({
             guildId: this.guildId,
             ...data,
         });
+
+        // The player was destroyed or moved while the node answered, so the update created it there again.
+        if (node !== this.node || !this.manager.getPlayer(this.guildId)) await node.destroyPlayer(this.guildId);
+
+        return player;
     }
 
     /**
