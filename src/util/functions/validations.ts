@@ -68,7 +68,7 @@ function isNode(options: NodeOptions): boolean {
         (typeof options.id === "string" || typeof options.id === "undefined") &&
         (typeof options.secure === "boolean" || typeof options.secure === "undefined") &&
         (typeof options.sessionId === "string" || typeof options.sessionId === "undefined") &&
-        isOptionalNonNegativeInteger(options.retryAmount) &&
+        (options.retryAmount === Number.POSITIVE_INFINITY || isOptionalNonNegativeInteger(options.retryAmount)) &&
         isOptionalNonNegativeInteger(options.retryDelay) &&
         isOptionalNonNegativeInteger(options.restTimeout) &&
         (typeof options.heartbeat === "object" || typeof options.heartbeat === "undefined") &&

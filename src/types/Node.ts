@@ -1091,7 +1091,7 @@ export interface NodeOptions {
      */
     restTimeout?: number;
     /**
-     * The amount of retries to reconnect.
+     * The amount of retries to reconnect. Use `Infinity` to never give up.
      * @type {number}
      * @default 5
      */

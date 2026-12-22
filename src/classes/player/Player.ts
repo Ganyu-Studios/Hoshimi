@@ -564,14 +564,13 @@ export class Player {
 
             await this.connect();
 
-            const playerOptions: LavalinkPlayOptions = { voice };
+            const playerOptions: LavalinkPlayOptions = { voice, volume: this.volume };
 
             if (current) {
                 // `position`, not `lastPosition`: the latter is the last value the old node reported, up
                 // to a whole update interval behind. And without `paused` the new node always resumed.
                 playerOptions.position = this.position;
                 playerOptions.paused = this.paused;
-                playerOptions.volume = this.volume;
                 playerOptions.track = {
                     encoded: current.encoded,
                     info: current.info,

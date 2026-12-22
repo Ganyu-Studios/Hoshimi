@@ -63,6 +63,17 @@ describe("trackStuck", () => {
         expect(player.queue.tracks.map((t) => t.info.identifier)).toEqual(["A"]);
     });
 
+    it("moves on from a stuck track with the track loop", async () => {
+        const { player, stuck, end } = setup();
+        player.setLoop(LoopMode.Track);
+
+        await stuck();
+        await end();
+
+        expect(player.queue.current?.info.identifier).toBe("B");
+        expect(player.queue.tracks).toEqual([]);
+    });
+
     it("does not stop a track that already replaced the stuck one", async () => {
         const { node, player, A, stuck, end } = setup();
 

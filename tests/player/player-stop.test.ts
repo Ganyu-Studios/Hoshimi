@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { EventNames } from "../../src/types/Manager";
-import { PlayerEventType, type TrackEndEvent, TrackEndReason } from "../../src/types/Player";
+import { State } from "../../src/types/Node";
+import { LoopMode, PlayerEventType, type TrackEndEvent, TrackEndReason } from "../../src/types/Player";
 import { Structures } from "../../src/types/Structures";
 import { trackEnd } from "../../src/util/events/player";
 import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
@@ -141,5 +142,101 @@ describe("skip", () => {
 
         expect(play).toHaveBeenCalledOnce();
         expect(player.queue.current?.info.identifier).toBe("B");
+    });
+
+    it("plays the next track and keeps the mode with the track loop", async () => {
+        const { player, A, B } = setup();
+        player.setLoop(LoopMode.Track);
+
+        await player.skip();
+        await trackEnd.call(player, endOf(A));
+
+        expect(player.queue.current).toBe(B);
+        expect(player.queue.tracks).toEqual([]);
+        expect(player.loop).toBe(LoopMode.Track);
+    });
+
+    it("repeats the next track when it ends naturally with the track loop", async () => {
+        const { player, A, B } = setup();
+        player.setLoop(LoopMode.Track);
+
+        await player.skip();
+        await trackEnd.call(player, endOf(A));
+        await trackEnd.call(player, endOf(B, TrackEndReason.Finished));
+
+        expect(player.queue.current).toBe(B);
+    });
+
+    it("keeps repeating the track when the skip request fails", async () => {
+        const { node, player, A, B } = setup();
+        player.setLoop(LoopMode.Track);
+        vi.mocked(node.stopPlayer).mockRejectedValueOnce(new Error("node down"));
+
+        await expect(player.skip()).rejects.toThrow("node down");
+        await trackEnd.call(player, endOf(A, TrackEndReason.Finished));
+
+        expect(player.queue.current).toBe(A);
+        expect(player.queue.tracks).toEqual([B]);
+    });
+
+    it("ends the queue when the last track is skipped with the track loop", async () => {
+        const { player, A, queueEnd } = setup();
+        player.queue.tracks = [];
+        player.setLoop(LoopMode.Track);
+
+        await player.skip({ throwError: false });
+        await trackEnd.call(player, endOf(A));
+
+        expect(player.queue.current).toBeNull();
+        expect(queueEnd).toHaveBeenCalledOnce();
+    });
+
+    it("plays nothing when the player is destroyed during the skip", async () => {
+        const { node, player, play, A } = setup();
+        vi.mocked(node.stopPlayer).mockImplementationOnce(async () => {
+            await player.destroy();
+            return null;
+        });
+
+        await player.skip();
+        await trackEnd.call(player, endOf(A));
+
+        expect(play).not.toHaveBeenCalled();
+    });
+
+    it("advances once when two skips overlap with the track loop", async () => {
+        const { player, A, B } = setup();
+        player.setLoop(LoopMode.Track);
+        const C = track("C");
+        player.queue.tracks = [B, C];
+
+        await Promise.all([player.skip(), player.skip()]);
+        await trackEnd.call(player, endOf(A));
+        await trackEnd.call(player, endOf(A));
+
+        expect(player.queue.current).toBe(B);
+        expect(player.queue.tracks).toEqual([C]);
+    });
+
+    it("keeps the current track and the queue when the node is disconnected", async () => {
+        const { node, player, A, B } = setup();
+        vi.mocked(node.stopPlayer).mockRestore();
+        node.state = State.Idle;
+
+        await player.skip();
+
+        expect(player.queue.current).toBe(A);
+        expect(player.queue.tracks).toEqual([B]);
+    });
+
+    it("adds the skipped track back to the end with the queue loop", async () => {
+        const { player, A, B } = setup();
+        player.setLoop(LoopMode.Queue);
+
+        await player.skip();
+        await trackEnd.call(player, endOf(A));
+
+        expect(player.queue.current).toBe(B);
+        expect(player.queue.tracks).toEqual([A]);
     });
 });

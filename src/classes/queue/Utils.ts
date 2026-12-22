@@ -166,9 +166,12 @@ export class QueueUtils {
         if (syncCurrent && storedQueue.current && !this.queue.current && TrackResolution.isStoredTrack(storedQueue.current))
             this.queue.current = Structures.Track(storedQueue.current, storedQueue.current.requester);
 
-        const tracks: TrackStructure[] = storedQueue.tracks
-            .filter((track): track is TrackJSON => TrackResolution.isStoredTrack(track))
-            .map((track): TrackStructure => Structures.Track(track, track.requester));
+        const tracks: TrackResolvableStructure[] = storedQueue.tracks
+            .filter((track): boolean => TrackResolution.isLavalinkUnresolved(track))
+            .map(
+                (track): TrackResolvableStructure =>
+                    track.encoded ? Structures.Track(track, track.requester) : Structures.UnresolvedTrack(track, track.requester),
+            );
 
         const history: TrackStructure[] = storedQueue.history
             .filter((track): track is TrackJSON => TrackResolution.isStoredTrack(track))
