@@ -145,6 +145,17 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+### Editing the queue
+
+`player.queue.tracks` is a plain array, so `find` and `filter` work on it. To change the queue, these save it
+and emit `queueUpdate` once:
+
+```typescript
+await player.queue.remove((track) => track.info.author === "Artist");
+await player.queue.dedupe();
+await player.queue.moveRange(10, 5, 0); // tracks 10 to 14 play next
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

@@ -7,6 +7,23 @@ import { Track, type TrackResolvableStructure, UnresolvedTrack } from "../Track"
 import { QueueUtils } from "./Utils";
 
 /**
+ *
+ * Replace the tracks, announcing and saving the change once.
+ * @param {Queue} this The queue to change.
+ * @param {TrackResolvableStructure[]} tracks The new tracks.
+ * @param {string} message The debug line.
+ * @returns {Promise<void>}
+ */
+async function replaceTracks(this: Queue, tracks: TrackResolvableStructure[], message: string): Promise<void> {
+    this.tracks.splice(0, this.tracks.length, ...tracks);
+
+    this.player.manager.emit(EventNames.QueueUpdate, this.player, this);
+    this.player.manager.debug(DebugLevels.Queue, message);
+
+    await this.utils.save();
+}
+
+/**
  * Class representing a queue.
  * @class Queue
  */
@@ -356,6 +373,84 @@ export class Queue {
         this.player.manager.debug(DebugLevels.Queue, `[Queue] -> [Move] Moved track ${track.info.title} to position ${to}.`);
 
         await this.utils.save();
+
+        return this;
+    }
+
+    /**
+     *
+     * Remove a track, or every track that matches.
+     * @param {TrackResolvableStructure | ((track: TrackResolvableStructure, index: number) => boolean)} target The track, or what to match.
+     * @returns {Promise<TrackResolvableStructure[]>} The removed tracks.
+     * @example
+     * ```ts
+     * await queue.remove(track);
+     * await queue.remove((track) => track.requester?.id === userId);
+     * ```
+     */
+    public async remove(
+        target: TrackResolvableStructure | ((track: TrackResolvableStructure, index: number) => boolean),
+    ): Promise<TrackResolvableStructure[]> {
+        const matches = (track: TrackResolvableStructure, index: number): boolean =>
+            typeof target === "function" ? target(track, index) : track === target;
+
+        const removed: TrackResolvableStructure[] = [];
+        const kept: TrackResolvableStructure[] = [];
+        for (const [index, track] of this.tracks.entries()) (matches(track, index) ? removed : kept).push(track);
+
+        if (removed.length) await replaceTracks.call(this, kept, `[Queue] -> [Remove] Removed ${removed.length} tracks from the queue.`);
+
+        return removed;
+    }
+
+    /**
+     *
+     * Remove the tracks that are in the queue more than once, keeping the first of each.
+     * @param {(track: TrackResolvableStructure) => unknown} [key] What makes two tracks the same, their link by default.
+     * @returns {Promise<TrackResolvableStructure[]>} The removed tracks.
+     * @example
+     * ```ts
+     * await queue.dedupe();
+     * await queue.dedupe((track) => track.info.title.toLowerCase());
+     * ```
+     */
+    public dedupe(
+        key: (track: TrackResolvableStructure) => unknown = ({ info, encoded }): unknown =>
+            info.uri ?? encoded ?? `${info.author} - ${info.title}`,
+    ): Promise<TrackResolvableStructure[]> {
+        const seen: Set<unknown> = new Set();
+
+        return this.remove((track): boolean => {
+            const value: unknown = key(track);
+            if (seen.has(value)) return true;
+
+            seen.add(value);
+            return false;
+        });
+    }
+
+    /**
+     *
+     * Move tracks that follow each other to another position.
+     * @param {number} start The index of the first track.
+     * @param {number} amount The amount of tracks to move.
+     * @param {number} to The index the first track gets, in the queue without the moved tracks.
+     * @returns {Promise<this>} The queue instance.
+     * @example
+     * ```ts
+     * await queue.moveRange(10, 5, 0); // the tracks 10 to 14 play next
+     * ```
+     */
+    public async moveRange(start: number, amount: number, to: number): Promise<this> {
+        if (!Number.isInteger(start) || !Number.isInteger(amount) || start < 0 || amount < 0)
+            throw new QueueError("The range to move must be made of positive integers.");
+
+        const tracks: TrackResolvableStructure[] = [...this.tracks];
+        const moved: TrackResolvableStructure[] = tracks.splice(start, amount);
+        if (!moved.length) return this;
+
+        tracks.splice(Math.max(0, to), 0, ...moved);
+        await replaceTracks.call(this, tracks, `[Queue] -> [Move] Moved ${moved.length} tracks to position ${to}.`);
 
         return this;
     }
