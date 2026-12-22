@@ -56,4 +56,11 @@ describe("commands that overlap", () => {
 
         expect(context.server.players.get("g")?.track).toBeNull();
     });
+
+    it("keeps a queued track that stop() kept from starting", async () => {
+        const player = await start();
+        await Promise.all([player.play(), player.stop({ destroy: false })]);
+
+        expect(titles(player)).toEqual(["B", "C"]);
+    });
 });

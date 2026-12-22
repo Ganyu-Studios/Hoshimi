@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { DebugLevels, DestroyReasons, EventNames, type NodeIdentifier, type QueryResult, type SearchOptions } from "../../types/Manager";
 import { type LyricsResult, type SourceName, State } from "../../types/Node";
 import {
-    type AnyLavalinkTrack,
     type DestroyOptions,
     type LavalinkPlayerVoice,
     type LavalinkPlayOptions,
@@ -380,15 +379,13 @@ export class Player {
         // was meant for.
         await this.data.delete("internal_stopPlaying");
 
-        let track: TrackResolvableStructure | AnyLavalinkTrack | null;
-
-        if (options.track) track = options.track;
-        else track = await this.queue.shift();
-
-        const current: TrackStructure | null = await this.queue.utils.build(track);
+        const next: TrackResolvableStructure | null = options.track ? null : await this.queue.shift();
+        const current: TrackStructure | null = await this.queue.utils.build(options.track ?? next);
 
         // Resolving the track can take a while, and a stop() made meanwhile is the newer command.
         if (lastStop !== (await this.data.get("internal_lastStop"))) {
+            if (next) await this.queue.unshift(next);
+
             this.manager.debug(DebugLevels.Player, `[Player] -> [Play] The player was stopped before the track started: ${this.guildId}`);
             return;
         }
