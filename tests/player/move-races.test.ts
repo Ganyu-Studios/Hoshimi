@@ -7,8 +7,8 @@ let context: Awaited<ReturnType<typeof connect>>;
 
 afterEach(() => context.close());
 
-const start = async (nodes = 2): Promise<PlayerStructure> => {
-    context = await connect(nodes);
+const start = async (nodes = 2, options = {}): Promise<PlayerStructure> => {
+    context = await connect(nodes, options);
     const player = await context.createPlayer("g", ["A", "B", "C"]);
     await until(() => player.playing);
     return player;
@@ -144,6 +144,21 @@ describe("move() together with other events and commands", () => {
         );
         await player.setVolume(50);
 
+        expect(remote(0)).toBeUndefined();
+    });
+
+    it("does not play the track again when the player moves while its node resumes it", async () => {
+        const player = await start(2, { nodeOptions: { sessionOptions: { byLibrary: true } } });
+        during(
+            0,
+            ({ body }) => body?.voice,
+            () => player.move("node-2"),
+        );
+        context.server.drop();
+        await until(() => remote(1)?.track);
+        await settle();
+
+        expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
         expect(remote(0)).toBeUndefined();
     });
 });
