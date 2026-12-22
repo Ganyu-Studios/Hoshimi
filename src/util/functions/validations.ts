@@ -125,6 +125,8 @@ function validateManagerOptions(options: HoshimiOptions): void {
     if (isPlainObject(options.playerOptions)) {
         if (typeof options.playerOptions.requesterFn !== "function")
             throw new OptionError("The manager option 'options.playerOptions.requesterFn' must be a valid function.");
+        if (typeof options.playerOptions.autoSkip !== "undefined" && typeof options.playerOptions.autoSkip !== "boolean")
+            throw new OptionError("The manager option 'options.playerOptions.autoSkip' must be a boolean.");
 
         if (isPlainObject(options.playerOptions.onError)) {
             if (
@@ -137,6 +139,22 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 typeof options.playerOptions.onError.autoStop !== "boolean"
             )
                 throw new OptionError("The manager option 'options.playerOptions.onError.autoStop' must be a boolean.");
+
+            if (
+                typeof options.playerOptions.onError.replaceFn !== "undefined" &&
+                typeof options.playerOptions.onError.replaceFn !== "function"
+            )
+                throw new OptionError("The manager option 'options.playerOptions.onError.replaceFn' must be a function.");
+
+            if (isPlainObject(options.playerOptions.onError.limit)) {
+                const { maxAmount, threshold, destroy } = options.playerOptions.onError.limit;
+
+                assertNonNegativeInteger(maxAmount, "options.playerOptions.onError.limit.maxAmount");
+                assertNonNegativeInteger(threshold, "options.playerOptions.onError.limit.threshold");
+
+                if (typeof destroy !== "undefined" && typeof destroy !== "boolean")
+                    throw new OptionError("The manager option 'options.playerOptions.onError.limit.destroy' must be a boolean.");
+            }
         }
     }
 

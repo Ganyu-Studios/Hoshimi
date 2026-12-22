@@ -417,6 +417,28 @@ export function createResolver<T>() {
 }
 
 /**
+ *
+ * Record that something happened now, and check whether it happened too often.
+ * @param {number[]} times When it happened before, oldest first. Updated in place, and emptied at the limit.
+ * @param {number} maxAmount The amount that reaches the limit. With 0 there is no limit.
+ * @param {number} threshold How long each time counts, in milliseconds.
+ * @returns {boolean} True when the limit was reached.
+ */
+export function reachesLimit(times: number[], maxAmount: number, threshold: number): boolean {
+    if (!maxAmount) return false;
+
+    const now: number = Date.now();
+    times.push(now);
+
+    while (now - times[0]! > threshold) times.shift();
+    if (times.length < maxAmount) return false;
+
+    times.length = 0;
+
+    return true;
+}
+
+/**
  * The most players that are moved or resumed at the same time.
  * @type {number}
  */

@@ -1,3 +1,4 @@
+import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import { State } from "../../types/Node";
 import {
@@ -19,7 +20,32 @@ import {
 } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { endedTracks, isPlayerGone, settlePlayers } from "../functions/utils";
+import { endedTracks, isPlayerGone, reachesLimit, settlePlayers } from "../functions/utils";
+
+/**
+ * When the tracks of each player failed. Weakly held, so it goes with a destroyed player.
+ * @type {WeakMap<PlayerStructure, number[]>}
+ */
+const failures: WeakMap<PlayerStructure, number[]> = new WeakMap();
+
+/**
+ *
+ * Count a failed track of a player.
+ * @param {PlayerStructure} this The player whose track failed.
+ * @returns {boolean} True when too many tracks failed and the player has to stop.
+ */
+function hasFailedTooOften(this: PlayerStructure): boolean {
+    const { maxAmount, threshold } = this.manager.options.playerOptions.onError.limit;
+
+    const times: number[] = failures.get(this) ?? [];
+    failures.set(this, times);
+
+    if (!reachesLimit(times, maxAmount, threshold)) return false;
+
+    this.manager.debug(DebugLevels.Player, `[Player] -> [Error] Too many tracks failed for guild: ${this.guildId}`);
+
+    return true;
+}
 
 /**
  *
@@ -262,7 +288,38 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
-    const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped;
+    // A stuck track is stopped by its handler, so only this flag tells it apart from a skip().
+    const isStuck: boolean = await this.data.delete("internal_stuck");
+    const isSkip: boolean = payload.reason === TrackEndReason.Stopped && !isStuck;
+
+    if (!isSkip && !this.manager.options.playerOptions.autoSkip) {
+        this.playing = false;
+        this.paused = false;
+        this.queue.current = null;
+
+        await addToHistory.call(this, current);
+        await this.queue.utils.save();
+
+        this.manager.emit(EventNames.TrackEnd, this, current, payload);
+        this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${current.info.title} has ended and autoSkip is disabled.`);
+
+        return;
+    }
+
+    let replacement: TrackResolvableStructure | null = null;
+
+    if (isStuck || payload.reason === TrackEndReason.LoadFailed) {
+        try {
+            replacement = await this.manager.options.playerOptions.onError.replaceFn(this, current);
+        } catch (error) {
+            this.manager.emit(EventNames.PlayerError, this, error);
+        }
+
+        if (await isTakenOver.call(this, current, "the replacement")) return;
+        if (replacement) await this.queue.unshift(replacement);
+    }
+
+    const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped && !replacement;
 
     if (!this.queue.size && !repeat && this.loop !== LoopMode.Queue) return queueEnd.call(this, current, payload);
 
@@ -323,11 +380,21 @@ export async function trackStuck(this: PlayerStructure, payload: TrackStuckEvent
     const { sessionId } = node;
 
     try {
+        if (hasFailedTooOften.call(this)) {
+            if (this.manager.options.playerOptions.onError.limit.destroy) return this.destroy({ reason: DestroyReasons.TrackError });
+
+            return await this.stop({ destroy: false });
+        }
+
+        await this.data.set("internal_stuck", true);
         await node.updatePlayer({
             guildId: this.guildId,
             playerOptions: { track: { encoded: null } },
         });
     } catch {
+        // The track was not stopped, so its end is not the one of a stuck track.
+        await this.data.delete("internal_stuck");
+
         // The node was lost meanwhile: the move or the resume that follows continues the track.
         if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) return;
 
@@ -348,25 +415,23 @@ export async function trackError(this: PlayerStructure, payload: TrackExceptionE
     this.manager.emit(EventNames.TrackError, this, this.queue.current, payload);
     this.manager.debug(DebugLevels.Player, `[Player] -> [Error] The track: ${this.queue.current?.info.title ?? "Unknown"} has error.`);
 
-    const { autoDestroy, autoStop } = this.manager.options.playerOptions.onError;
+    const { autoDestroy, autoStop, limit } = this.manager.options.playerOptions.onError;
+    const isLimited: boolean = hasFailedTooOften.call(this);
 
     // With no action configured, the queue advances by default: Lavalink emits TrackEnd(loadFailed)
     // right after the exception and the trackEnd handler moves on to the next track.
-    if (autoDestroy) {
+    if (autoDestroy || (isLimited && limit.destroy)) {
         this.manager.debug(
             DebugLevels.Player,
-            `[Player] -> [Error] onError.autoDestroy is enabled, destroying player for guild: ${this.guildId}`,
+            `[Player] -> [Error] onError is set to destroy, destroying player for guild: ${this.guildId}`,
         );
 
         await this.destroy({ reason: DestroyReasons.TrackError });
         return;
     }
 
-    if (autoStop) {
-        this.manager.debug(
-            DebugLevels.Player,
-            `[Player] -> [Error] onError.autoStop is enabled, stopping playback for guild: ${this.guildId}`,
-        );
+    if (autoStop || isLimited) {
+        this.manager.debug(DebugLevels.Player, `[Player] -> [Error] onError is set to stop, stopping playback for guild: ${this.guildId}`);
 
         // Flag the upcoming TrackEnd(loadFailed) so it does not advance the queue.
         await this.data.set("internal_errorStopped", true);

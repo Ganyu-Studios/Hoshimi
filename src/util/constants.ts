@@ -140,6 +140,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     },
     playerOptions: {
         requesterFn,
+        autoSkip: true,
         onDisconnect: {
             autoDestroy: false,
             autoReconnect: false,
@@ -147,6 +148,12 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         onError: {
             autoDestroy: false,
             autoStop: false,
+            limit: {
+                maxAmount: 0,
+                threshold: 60000,
+                destroy: false,
+            },
+            replaceFn: () => null,
         },
     },
     client: {

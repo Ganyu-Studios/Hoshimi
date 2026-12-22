@@ -1,9 +1,9 @@
 import type { TrackRequester, TrackResolvableStructure } from "../classes/Track";
 import type { FilterSettings } from "./Filters";
-import type { DestroyReasons, Hint, NodeIdentifier, Nullable, Prettify } from "./Manager";
+import type { Awaitable, DestroyReasons, Hint, NodeIdentifier, Nullable, Prettify } from "./Manager";
 import type { Exception, LavalinkTrack, LyricsLine, LyricsResult, NodeJSON, OpCodes, UnresolvedLavalinkTrack } from "./Node";
 import type { QueueJSON } from "./Queue";
-import type { TrackStructure } from "./Structures";
+import type { PlayerStructure, TrackStructure } from "./Structures";
 
 /**
  * Partial Lavalink track type.
@@ -208,6 +208,45 @@ export interface ErrorPlayerActions {
      * @default false
      */
     autoStop?: boolean;
+    /**
+     * Stops a player whose tracks keep failing, instead of running through the whole queue.
+     * @type {ErrorLimitOptions | undefined}
+     */
+    limit?: ErrorLimitOptions;
+    /**
+     *
+     * Find another track to play when one fails to load or gets stuck. The queue continues after it, and
+     * without a replacement the next track plays. A replacement that fails is replaced too: set
+     * {@link ErrorPlayerActions.limit} to stop trying.
+     * @param {PlayerStructure} player The player whose track failed.
+     * @param {TrackStructure} track The track that failed.
+     * @returns {Awaitable<TrackResolvableStructure | null>} The track to play instead, or null.
+     */
+    replaceFn?(player: PlayerStructure, track: TrackStructure): Awaitable<TrackResolvableStructure | null>;
+}
+
+/**
+ * The options for limiting how many tracks of a player can fail in a short time.
+ */
+export interface ErrorLimitOptions {
+    /**
+     * The amount of errored and stuck tracks that stops the player. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * How long a failure counts, in milliseconds.
+     * @type {number | undefined}
+     * @default 60000
+     */
+    threshold?: number;
+    /**
+     * Whether to destroy the player at the limit, instead of stopping it and keeping the queue.
+     * @type {boolean | undefined}
+     * @default false
+     */
+    destroy?: boolean;
 }
 
 /**
@@ -230,6 +269,14 @@ export interface HoshimiPlayerOptions {
      * @type {ErrorPlayerActions | undefined}
      */
     onError?: ErrorPlayerActions;
+    /**
+     * Whether the next track plays when one ends, fails or gets stuck. When disabled, the loop and the
+     * autoplay do not run either and `queueEnd` is not emitted: choose what plays next on `trackEnd`.
+     * `skip()` still advances.
+     * @type {boolean | undefined}
+     * @default true
+     */
+    autoSkip?: boolean;
 }
 
 /**

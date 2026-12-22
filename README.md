@@ -145,6 +145,52 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+## 🛟 Reliability
+
+Everything here is off unless you turn it on.
+
+### Failure limit
+
+Stops a player when too many of its tracks error or get stuck in a short time. The queue is kept for a
+later `play()`, or the player is destroyed with `destroy: true`:
+
+```typescript
+new Hoshimi({
+    playerOptions: { onError: { limit: { maxAmount: 5, threshold: 60_000 } } },
+    // ...
+});
+```
+
+### Replacing a failed track
+
+`replaceFn` can return another track when one fails to load or gets stuck. The queue continues after it:
+
+```typescript
+new Hoshimi({
+    playerOptions: {
+        onError: {
+            replaceFn: async (player, track) => {
+                const query = `${track.info.title} ${track.info.author}`;
+                const result = await player.search({ query, source: "scsearch", requester: track.requester });
+                return result.tracks[0] ?? null;
+            },
+        },
+    },
+    // ...
+});
+```
+
+### Choosing the next track yourself
+
+With `autoSkip: false` nothing starts when a track ends. The history and the events keep working, and
+`skip()` still advances:
+
+```typescript
+new Hoshimi({ playerOptions: { autoSkip: false } /* ... */ });
+
+hoshimi.on(EventNames.TrackEnd, (player) => player.play({ track: pickNext(player) }));
+```
+
 ### Repeating failed requests
 
 Repeats reads and deletions that failed because the node was busy or unreachable, with a growing delay.

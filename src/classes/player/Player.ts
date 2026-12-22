@@ -389,6 +389,7 @@ export class Player {
         // A new playback supersedes a stop still waiting to be read, so a stop never outlives the track it
         // was meant for.
         await this.data.delete("internal_stopPlaying");
+        await this.data.delete("internal_stuck");
 
         const next: TrackResolvableStructure | null = options.track ? null : await this.queue.shift();
         const current: TrackStructure | null = await this.queue.utils.build(options.track ?? next);
