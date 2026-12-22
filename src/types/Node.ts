@@ -1118,6 +1118,13 @@ export interface NodeOptions {
      */
     retryDelayMax?: number;
     /**
+     * The Discord voice regions the node is close to, such as `rotterdam`. Players created with one of them
+     * as their `region` prefer this node.
+     * @type {string[]}
+     * @default []
+     */
+    regions?: string[];
+    /**
      * The session id of the node.
      * @type {string}
      */
@@ -1217,6 +1224,33 @@ export interface NodeSessionOptions {
      * @returns {Awaitable<void>}
      */
     resumeFn?(node: NodeStructure, players: PlayerStructure[]): Awaitable<void>;
+    /**
+     * Where the session id of each node is kept, so a resumable session is picked up again on every
+     * connection, even after the bot restarts. Only used while `resumable` is enabled.
+     * @type {SessionStore | undefined}
+     */
+    store?: SessionStore;
+}
+
+/**
+ * A place to keep session ids. A `Map` works for a single process; use a file or a database to resume after
+ * a restart. Anyone who can read it and reach the node can control its players.
+ */
+export interface SessionStore {
+    /**
+     *
+     * Get the session id saved for a node.
+     * @param {string} nodeId The id of the node.
+     * @returns {Awaitable<string | null | undefined>} The session id, if there is one.
+     */
+    get(nodeId: string): Awaitable<string | null | undefined>;
+    /**
+     *
+     * Save the session id of a node.
+     * @param {string} nodeId The id of the node.
+     * @param {string} sessionId The session id to save.
+     */
+    set(nodeId: string, sessionId: string): unknown;
 }
 
 export interface NodePlayerMoveOptions {
@@ -1264,6 +1298,30 @@ export interface HoshimiNodeOptions {
      * @type {NodeHeartbeatOptions | undefined}
      */
     heartbeatOptions?: NodeHeartbeatOptions;
+    /**
+     * Avoids a node that keeps failing, until it answers again.
+     * @type {NodeBreakerOptions | undefined}
+     */
+    breaker?: NodeBreakerOptions;
+}
+
+/**
+ * The options for avoiding a node that keeps failing.
+ */
+export interface NodeBreakerOptions {
+    /**
+     * The amount of failures in a row after which the node is avoided: lost connections, timeouts and
+     * server errors. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * How long to wait before the node is tested, and between tests, in milliseconds.
+     * @type {number | undefined}
+     * @default 30000
+     */
+    delay?: number;
 }
 
 /**

@@ -7,6 +7,7 @@ import type {
     LoadType,
     NodeDestroyInfo,
     NodeOptions,
+    NodeSessionOptions,
     Playlist,
     PluginInfo,
     Ready,
@@ -997,9 +998,25 @@ export interface DefaultHoshimiQueueOptions extends Omit<RequiredHoshimiOptions[
 }
 
 /**
+ * The default node options. Without a session store, sessions are not kept.
+ */
+export interface DefaultHoshimiNodeOptions extends Omit<RequiredHoshimiOptions["nodeOptions"], "sessionOptions"> {
+    /**
+     * The default session options.
+     * @type {NodeSessionOptions}
+     */
+    sessionOptions: Omit<RequiredHoshimiOptions["nodeOptions"]["sessionOptions"], "store"> & Pick<NodeSessionOptions, "store">;
+}
+
+/**
  * The default options for the manager.
  */
-export interface DefaultHoshimiOptions extends Omit<RequiredHoshimiOptions, "queueOptions"> {
+export interface DefaultHoshimiOptions extends Omit<RequiredHoshimiOptions, "queueOptions" | "nodeOptions"> {
+    /**
+     * The default node options.
+     * @type {DefaultHoshimiNodeOptions}
+     */
+    nodeOptions: DefaultHoshimiNodeOptions;
     /**
      * The default queue options.
      * @type {DefaultHoshimiQueueOptions}

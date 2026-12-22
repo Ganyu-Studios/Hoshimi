@@ -5,7 +5,7 @@ import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, Websocke
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure } from "../../types/Structures";
-import { settlePlayers, stringify } from "../functions/utils";
+import { getSessionStore, settlePlayers, stringify } from "../functions/utils";
 import {
     lyricsFound,
     lyricsLine,
@@ -165,7 +165,7 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
 
         if (typeof moveOptions.filterBy === "function") {
             const nodes: NodeStructure[] = this.nodeManager.nodes.filter(
-                (node): boolean => node.state === State.Connected && node.id !== this.id,
+                (node): boolean => node.state === State.Connected && !node.draining && node.id !== this.id,
             );
 
             if (!nodes.length) {
@@ -176,7 +176,9 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
             } else {
                 const filterFn = moveOptions.filterBy;
 
-                targetNode = nodes.reduce((best, current): NodeStructure => {
+                const healthy: NodeStructure[] = nodes.filter((node): boolean => !node.breaker.isOpen);
+
+                targetNode = (healthy.length ? healthy : nodes).reduce((best, current): NodeStructure => {
                     const bestScore: number = filterFn(best);
                     const currentScore: number = filterFn(current);
 
@@ -317,6 +319,12 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                         );
 
                         await this.updateSession({ resuming, timeout });
+
+                        try {
+                            await getSessionStore.call(this)?.set(this.id, payload.sessionId);
+                        } catch (error) {
+                            this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+                        }
                     }
 
                     this.nodeManager.manager.debug(

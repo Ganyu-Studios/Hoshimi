@@ -252,9 +252,10 @@ export class Player {
         this.volume = options.volume ?? 100;
         this.textId = options.textId;
 
-        this.node =
-            (typeof this.options.node === "string" ? this.manager.nodeManager.get(this.options.node) : this.options.node) ??
-            this.manager.nodeManager.getLeastUsed();
+        const node: NodeStructure | undefined =
+            typeof this.options.node === "string" ? this.manager.nodeManager.get(this.options.node) : this.options.node;
+
+        this.node = node && !node.draining ? node : this.manager.nodeManager.getLeastUsed(undefined, options.region);
 
         Validations.validatePlayerOptions(this.options);
 
@@ -576,6 +577,7 @@ export class Player {
 
         if (target.state !== State.Connected) throw new PlayerError("Target node is not connected.");
         if (target.id === this.node.id) return;
+        if (target.draining) throw new PlayerError("Target node is draining.");
 
         const source: NodeStructure = this.node;
         const { sessionId } = source;

@@ -2,7 +2,7 @@ import { OptionError } from "../../classes/Errors";
 import { QueueStorageAdapter } from "../../classes/storage/adapters/QueueAdapter";
 import { type ParsedQuery, SourceRegistry } from "../../registry/SourceRegistry";
 import type { HoshimiOptions, SearchSource } from "../../types/Manager";
-import type { NodeOptions, NodeSortFilter, SearchQuery, SourceName } from "../../types/Node";
+import type { NodeOptions, NodeSortFilter, SearchQuery, SessionStore, SourceName } from "../../types/Node";
 import type { PlayerOptions } from "../../types/Player";
 import { UrlRegex } from "../constants";
 import { isPlainObject } from "./utils";
@@ -67,6 +67,8 @@ function isNode(options: NodeOptions): boolean {
         typeof options.password === "string" &&
         (typeof options.id === "string" || typeof options.id === "undefined") &&
         (typeof options.secure === "boolean" || typeof options.secure === "undefined") &&
+        (typeof options.regions === "undefined" ||
+            (Array.isArray(options.regions) && options.regions.every((region): boolean => typeof region === "string"))) &&
         (typeof options.sessionId === "string" || typeof options.sessionId === "undefined") &&
         (options.retryAmount === Number.POSITIVE_INFINITY || isOptionalNonNegativeInteger(options.retryAmount)) &&
         isOptionalNonNegativeInteger(options.retryDelay) &&
@@ -152,6 +154,12 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 typeof options.nodeOptions.sessionOptions.resumeFn !== "function"
             )
                 throw new OptionError("The manager option 'options.nodeOptions.sessionOptions.resumeFn' must be a function.");
+
+            const store: SessionStore | undefined = options.nodeOptions.sessionOptions.store;
+            if (typeof store !== "undefined" && (typeof store?.get !== "function" || typeof store.set !== "function"))
+                throw new OptionError(
+                    "The manager option 'options.nodeOptions.sessionOptions.store' must have a 'get' and a 'set' function.",
+                );
         }
 
         if (isPlainObject(options.nodeOptions.moveOptions)) {
@@ -168,6 +176,11 @@ function validateManagerOptions(options: HoshimiOptions): void {
             }
         }
 
+        if (isPlainObject(options.nodeOptions.breaker)) {
+            assertNonNegativeInteger(options.nodeOptions.breaker.maxAmount, "options.nodeOptions.breaker.maxAmount");
+            assertNonNegativeInteger(options.nodeOptions.breaker.delay, "options.nodeOptions.breaker.delay");
+        }
+
         if (isPlainObject(options.nodeOptions.heartbeatOptions)) {
             assertNonNegativeInteger(options.nodeOptions.heartbeatOptions.interval, "options.nodeOptions.heartbeatOptions.interval");
         }
@@ -178,6 +191,15 @@ function validateManagerOptions(options: HoshimiOptions): void {
 
     if (isPlainObject(options.restOptions)) {
         assertNonNegativeInteger(options.restOptions.restTimeout, "options.restOptions.restTimeout");
+
+        if (isPlainObject(options.restOptions.retry)) {
+            const { maxAmount = 0, delay } = options.restOptions.retry;
+
+            assertNonNegativeInteger(maxAmount, "options.restOptions.retry.maxAmount");
+            assertNonNegativeInteger(delay, "options.restOptions.retry.delay");
+
+            if (maxAmount > 10) throw new OptionError("The manager option 'options.restOptions.retry.maxAmount' must be 10 or less.");
+        }
     }
 }
 
@@ -224,6 +246,9 @@ function validatePlayerOptions(options: PlayerOptions): void {
     if (typeof options.voiceId !== "string") throw new OptionError("The player option 'options.voiceId' Must be a string.");
     if (typeof options.textId !== "undefined" && typeof options.textId !== "string")
         throw new OptionError("The player option 'options.textId' Must be a string.");
+
+    if (typeof options.region !== "undefined" && typeof options.region !== "string")
+        throw new OptionError("The player option 'options.region' must be a string.");
 
     if (typeof options.selfDeaf !== "undefined" && typeof options.selfDeaf !== "boolean")
         throw new OptionError("The player option 'options.selfDeaf' Must be a boolean.");
