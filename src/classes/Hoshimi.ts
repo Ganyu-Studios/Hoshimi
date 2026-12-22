@@ -404,12 +404,17 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
                         const { autoDestroy, autoReconnect } = this.options.playerOptions.onDisconnect;
 
                         // Only set when the client was disconnected from outside: `disconnect()` clears it first.
-                        if (player.voiceId) this.emit(EventNames.PlayerDisconnect, player, player.voiceId);
+                        const oldChannelId: string | undefined = player.voiceId;
 
                         if (autoDestroy) {
                             // Already out of the channel: destroying must not disconnect, and report it, again.
                             player.voiceId = undefined;
-                            await player.destroy({ reason: DestroyReasons.VoiceChannelLeft });
+
+                            // Started before the event, so a listener that destroys the player keeps this reason.
+                            const destroyed: Promise<void> = player.destroy({ reason: DestroyReasons.VoiceChannelLeft });
+                            if (oldChannelId) this.emit(EventNames.PlayerDisconnect, player, oldChannelId);
+
+                            await destroyed;
                             return;
                         }
 
@@ -453,6 +458,9 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
                         player.connected = false;
                         player.voiceId = undefined;
                         player.voice.reset();
+
+                        // Last, so a listener that destroys the player finds it out of the channel already.
+                        if (oldChannelId) this.emit(EventNames.PlayerDisconnect, player, oldChannelId);
 
                         return;
                     }
