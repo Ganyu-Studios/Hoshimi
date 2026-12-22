@@ -121,6 +121,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     },
     playerOptions: {
         requesterFn,
+        autoSkip: true,
         onDisconnect: {
             autoDestroy: false,
             autoReconnect: false,

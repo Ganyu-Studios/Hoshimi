@@ -243,6 +243,14 @@ export interface HoshimiPlayerOptions {
      * @type {ErrorPlayerActions | undefined}
      */
     onError?: ErrorPlayerActions;
+    /**
+     * Whether the next track plays when one ends, fails or gets stuck. When disabled, the loop and the
+     * autoplay do not run either and `queueEnd` is not emitted: choose what plays next on `trackEnd`.
+     * `skip()` still advances.
+     * @type {boolean | undefined}
+     * @default true
+     */
+    autoSkip?: boolean;
 }
 
 /**

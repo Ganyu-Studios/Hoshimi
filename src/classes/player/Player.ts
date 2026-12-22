@@ -352,6 +352,7 @@ export class Player {
         // A new playback supersedes a stop still waiting to be read, so a stop never outlives the track it
         // was meant for.
         await this.data.delete("internal_stopPlaying");
+        await this.data.delete("internal_stuck");
 
         let track: TrackResolvableStructure | AnyLavalinkTrack | null;
 

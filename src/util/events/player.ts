@@ -283,6 +283,24 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
+    // A stuck track is stopped by its handler, so only this flag tells it apart from a skip().
+    const isStuck: boolean = await this.data.delete("internal_stuck");
+    const isSkip: boolean = payload.reason === TrackEndReason.Stopped && !isStuck;
+
+    if (!isSkip && !this.manager.options.playerOptions.autoSkip) {
+        this.playing = false;
+        this.paused = false;
+        this.queue.current = null;
+
+        await addToHistory.call(this, current);
+        await this.queue.utils.save();
+
+        this.manager.emit(EventNames.TrackEnd, this, current, payload);
+        this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${current.info.title} has ended and autoSkip is disabled.`);
+
+        return;
+    }
+
     const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped;
 
     if (!this.queue.size && !repeat && this.loop !== LoopMode.Queue) return queueEnd.call(this, current, payload);
@@ -346,6 +364,7 @@ export async function trackStuck(this: PlayerStructure, payload: TrackStuckEvent
             return await this.stop({ destroy: false });
         }
 
+        await this.data.set("internal_stuck", true);
         await this.node.updatePlayer({
             guildId: this.guildId,
             playerOptions: { track: { encoded: null } },

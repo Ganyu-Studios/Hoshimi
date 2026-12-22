@@ -105,6 +105,8 @@ function validateManagerOptions(options: HoshimiOptions): void {
     if (isPlainObject(options.playerOptions)) {
         if (typeof options.playerOptions.requesterFn !== "function")
             throw new OptionError("The manager option 'options.playerOptions.requesterFn' must be a valid function.");
+        if (typeof options.playerOptions.autoSkip !== "undefined" && typeof options.playerOptions.autoSkip !== "boolean")
+            throw new OptionError("The manager option 'options.playerOptions.autoSkip' must be a boolean.");
 
         if (isPlainObject(options.playerOptions.onError)) {
             if (

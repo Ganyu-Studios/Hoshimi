@@ -161,6 +161,17 @@ new Hoshimi({
 });
 ```
 
+### Choosing the next track yourself
+
+With `autoSkip: false` nothing starts when a track ends. The history and the events keep working, and
+`skip()` still advances:
+
+```typescript
+new Hoshimi({ playerOptions: { autoSkip: false } /* ... */ });
+
+hoshimi.on(EventNames.TrackEnd, (player) => player.play({ track: pickNext(player) }));
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,
