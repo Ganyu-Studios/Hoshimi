@@ -91,6 +91,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     nodes: [{ host: "localhost", port: 2333, password: "youshallnotpass" }],
     sendPayload: () => {},
     defaultSearchSource: SearchSources.Youtube,
+    urlFilter: {
+        allow: [],
+        block: [],
+    },
     searchCache: {
         ttl: 0,
         maxSize: 100,

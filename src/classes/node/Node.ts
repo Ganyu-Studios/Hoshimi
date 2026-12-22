@@ -366,6 +366,7 @@ export class Node {
         };
 
         const identifier: string = Validations.validateQuery(query);
+        Validations.validateUrl(identifier, this.nodeManager.manager.options.urlFilter);
 
         const params: { [key: string]: string; identifier: string } = { identifier, ...query.params };
         if (!this.nodeManager.manager.options.searchCache.ttl) return this.rest.route.loadtracks.get({ query: params });

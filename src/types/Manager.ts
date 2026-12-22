@@ -504,6 +504,11 @@ export interface HoshimiOptions {
      */
     defaultSearchSource?: SearchSource;
     /**
+     * The links that can be searched, for example to keep users from making the node open internal addresses.
+     * @type {UrlFilterOptions | undefined}
+     */
+    urlFilter?: UrlFilterOptions;
+    /**
      * Keeps search results, so a repeated search does not reach the node.
      * @type {SearchCacheOptions | undefined}
      */
@@ -788,6 +793,25 @@ export interface SearchCacheOptions {
      * @type {SearchCacheStorage | undefined}
      */
     storage?: SearchCacheStorage;
+}
+
+/**
+ * The options for refusing links. A string matches a host and its subdomains, a regular expression the whole link.
+ * Only the link in the query is checked: not where it redirects to, nor the tracks that are played directly.
+ */
+export interface UrlFilterOptions {
+    /**
+     * The links to allow. Every other link is refused, unless the list is empty.
+     * @type {(string | RegExp)[] | undefined}
+     * @default []
+     */
+    allow?: (string | RegExp)[];
+    /**
+     * The links to refuse, even if they are allowed above.
+     * @type {(string | RegExp)[] | undefined}
+     * @default []
+     */
+    block?: (string | RegExp)[];
 }
 
 /**
