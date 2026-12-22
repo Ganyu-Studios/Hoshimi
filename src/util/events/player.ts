@@ -47,12 +47,13 @@ async function addToHistory(this: PlayerStructure, track: TrackStructure | null)
  *
  * Emitted when a queue track ends.
  * @param {PlayerStructure} this The player that emitted the event.
+ * @param {boolean} repeat Whether the track loop plays the ended track again.
  * @returns {Promise<void>} Yeah, this is something weird but it works.
  */
-async function onEnd(this: PlayerStructure): Promise<void> {
+async function onEnd(this: PlayerStructure, repeat: boolean): Promise<void> {
     await addToHistory.call(this, this.queue.current);
 
-    if (this.loop === LoopMode.Track && this.queue.current) await this.queue.unshift(this.queue.current);
+    if (repeat && this.queue.current) await this.queue.unshift(this.queue.current);
     if (this.loop === LoopMode.Queue && this.queue.current) await this.queue.add(this.queue.current);
 
     // No shift here: play() is the sole place the queue advances (it shifts the next track into
@@ -257,11 +258,13 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
-    if (!this.queue.size && this.loop === LoopMode.Off) return queueEnd.call(this, current, payload);
+    const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped;
+
+    if (!this.queue.size && !repeat && this.loop !== LoopMode.Queue) return queueEnd.call(this, current, payload);
 
     const reasons: TrackEndReason[] = [TrackEndReason.LoadFailed, TrackEndReason.Cleanup];
     if (reasons.includes(payload.reason)) {
-        await onEnd.call(this);
+        await onEnd.call(this, repeat);
 
         if (!this.queue.current) return queueEnd.call(this, current, payload);
 
@@ -277,7 +280,7 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
 
     if (!this.queue.current) return queueEnd.call(this, current, payload);
 
-    await onEnd.call(this);
+    await onEnd.call(this, repeat);
 
     this.manager.emit(EventNames.TrackEnd, this, current, payload);
     this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
