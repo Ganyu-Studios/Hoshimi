@@ -13,7 +13,7 @@ import {
     type SkipOptions,
     type StopOptions,
 } from "../../types/Player";
-import type { LavalinkPlayer, UpdatePlayerInfo } from "../../types/Rest";
+import { HttpStatusCodes, type LavalinkPlayer, type UpdatePlayerInfo } from "../../types/Rest";
 import {
     type NodeStructure,
     type PlayerVoiceStateStructure,
@@ -26,13 +26,57 @@ import { LoopValues } from "../../util/constants";
 import { isTakenOver } from "../../util/events/player";
 import { createResolver, endedTracks } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
-import { PlayerError } from "../Errors";
+import { PlayerError, RestError } from "../Errors";
 import type { Hoshimi } from "../Hoshimi";
 import type { PlayerStorageAdapter } from "../storage/adapters/PlayerAdapter";
 import type { TrackResolvableStructure } from "../Track";
 import type { FilterManager } from "./filters/Manager";
 import { SponsorBlock } from "./SponsorBlock";
 import type { NullableVoiceChannelUpdate } from "./Voice";
+
+/**
+ * The nodes each player is being removed from.
+ * @type {WeakMap<Player, Map<NodeStructure, Promise<void>>>}
+ */
+const removals: WeakMap<Player, Map<NodeStructure, Promise<void>>> = new WeakMap();
+
+/**
+ *
+ * Remove the player from a node, keeping track of it so nothing is sent there meanwhile.
+ * @param {Player} this The player to remove.
+ * @param {NodeStructure} node The node to remove the player from.
+ * @returns {Promise<void>}
+ */
+async function removeFrom(this: Player, node: NodeStructure): Promise<void> {
+    const pending: Map<NodeStructure, Promise<void>> = removals.get(this) ?? new Map();
+    removals.set(this, pending);
+
+    const removal: Promise<void> = node.destroyPlayer(this.guildId);
+    pending.set(node, removal);
+
+    try {
+        await removal;
+    } finally {
+        if (pending.get(node) === removal) pending.delete(node);
+    }
+}
+
+/**
+ *
+ * Wait until the player is not being removed from its node anymore. Requests can arrive in another order
+ * than they were sent, so an update sent before that could be removed with the player.
+ * @param {Player} this The player to wait for.
+ * @returns {Promise<void>}
+ */
+async function waitForRemoval(this: Player): Promise<void> {
+    let removal: Promise<void> | undefined = removals.get(this)?.get(this.node);
+
+    while (removal) {
+        // Whoever started the removal handles its error.
+        await removal.catch((): void => {});
+        removal = removals.get(this)?.get(this.node);
+    }
+}
 
 /**
  *
@@ -42,6 +86,8 @@ import type { NullableVoiceChannelUpdate } from "./Voice";
  * @returns {Promise<LavalinkPlayer | null>} The updated player, or null when there is none.
  */
 async function sendUpdate(this: Player, update: (node: NodeStructure) => Promise<LavalinkPlayer | null>): Promise<LavalinkPlayer | null> {
+    if (removals.get(this)?.has(this.node)) await waitForRemoval.call(this);
+
     // An update for a destroyed player would create it again on the node, where nothing removes it.
     if (this.destroyed) {
         this.manager.debug(DebugLevels.Player, `[Player] -> [Update] Skipped the update of a destroyed player for guild: ${this.guildId}`);
@@ -51,8 +97,9 @@ async function sendUpdate(this: Player, update: (node: NodeStructure) => Promise
     const { node } = this;
     const player: LavalinkPlayer | null = await update(node);
 
-    // The player was destroyed or moved while the node answered, so the update created it there again.
-    if (node !== this.node || !this.manager.getPlayer(this.guildId)) await node.destroyPlayer(this.guildId);
+    // The player was destroyed or moved while the node answered, so the update created it there again. The
+    // guild can already have another player, which only counts when it uses this node.
+    if (this.manager.getPlayer(this.guildId)?.node !== node) await removeFrom.call(this, node);
 
     return player;
 }
@@ -616,14 +663,19 @@ export class Player {
             await this.data.set("internal_nodeChange", move);
 
             try {
-                if (source.state === State.Connected) await source.destroyPlayer(this.guildId);
+                if (source.state === State.Connected) await removeFrom.call(this, source);
             } catch (error) {
-                // A node that was lost meanwhile has no player left to destroy.
-                if (source.state === State.Connected && source.sessionId === sessionId) {
+                // Only a node that answers keeps the player. One that was lost, or forgot the session, has none
+                // left to destroy, and the new node may already be playing what a command sent there.
+                const isRefused: boolean = error instanceof RestError && error.status !== HttpStatusCodes.NotFound;
+
+                if (isRefused && source.state === State.Connected && source.sessionId === sessionId) {
                     this.node = source;
                     throw error;
                 }
             }
+
+            await waitForRemoval.call(this);
 
             if (this.destroyed || (await this.data.get("internal_nodeChange")) !== move) return;
 

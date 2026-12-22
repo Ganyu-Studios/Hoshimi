@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OpCodes } from "../../src/types/Node";
 import { PlayerEventType, TrackEndReason } from "../../src/types/Player";
 import type { NodeStructure, PlayerStructure } from "../../src/types/Structures";
@@ -171,6 +171,21 @@ describe("move() together with other events and commands", () => {
         await until(() => !remote(0));
     });
 
+    it("leaves no player behind when the guild already has a new one on another node", async () => {
+        const player = await start();
+        during(
+            0,
+            ({ body }) => body?.volume === 50,
+            async () => {
+                await player.destroy();
+                context.manager.createPlayer({ guildId: "g", voiceId: "voice-1", node: "node-2" });
+            },
+        );
+        await player.setVolume(50);
+
+        await until(() => !remote(0));
+    });
+
     it("does not play the track again when the player moves while its node resumes it", async () => {
         const player = await start(2, { nodeOptions: { sessionOptions: { byLibrary: true } } });
         during(
@@ -211,6 +226,43 @@ describe("move() together with other events and commands", () => {
         expect(player.node.id).toBe("node-2");
         await until(() => !remote(2));
         expect(context.servers[1]!.starts.map((start) => start.encoded)).toEqual(["enc-A"]);
+    });
+
+    it("keeps playing when the player returns to a node that is still removing it", async () => {
+        context = await connect(2, { nodeOptions: { moveOptions: { move: true } } });
+        const player = await context.createPlayer("g", ["A", "B"]);
+        await until(() => player.playing);
+
+        // The new node is lost while the old one has not removed the player yet.
+        during(
+            0,
+            ({ method }) => method === "DELETE",
+            async () => {
+                context.servers[1]!.drop({ refuse: true });
+                await until(() => player.node.id === "node-1");
+                await settle();
+            },
+        );
+        await player.move("node-2");
+        await until(() => context.servers[0]!.starts.length === 2);
+        await settle();
+
+        expect(player.playing).toBe(true);
+        expect(remote(0)?.track?.encoded).toBe("enc-A");
+    });
+
+    it("stays on the new node when the old one does not answer", async () => {
+        const player = await start();
+        vi.spyOn(player.node, "destroyPlayer").mockImplementationOnce(async () => {
+            await player.play();
+            throw new TypeError("fetch failed");
+        });
+        await player.move("node-2");
+        await settle();
+
+        expect(player.node.id).toBe("node-2");
+        expect(remote(1)?.track?.encoded).toBe("enc-B");
+        expect(context.servers[1]!.starts).toHaveLength(1);
     });
 
     it("starts a track once when it is played just before the node resumes its players", async () => {
