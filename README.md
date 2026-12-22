@@ -188,6 +188,27 @@ const nodes = [
 hoshimi.createPlayer({ guildId, voiceId, region: channel.rtcRegion ?? undefined });
 ```
 
+### Resuming after a restart
+
+With a session store, Hoshimi picks up the session it had on each node, even after the bot restarts. The
+node keeps playing for `timeout` seconds, and `nodeResumed` gives you the players it still has:
+
+```typescript
+new Hoshimi({
+    nodeOptions: {
+        sessionOptions: {
+            resumable: true,
+            timeout: 60,
+            store: {
+                get: (nodeId) => redis.get(`session:${nodeId}`),
+                set: (nodeId, sessionId) => redis.set(`session:${nodeId}`, sessionId),
+            },
+        },
+    },
+    // ...
+});
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

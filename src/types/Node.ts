@@ -1224,6 +1224,33 @@ export interface NodeSessionOptions {
      * @returns {Awaitable<void>}
      */
     resumeFn?(node: NodeStructure, players: PlayerStructure[]): Awaitable<void>;
+    /**
+     * Where the session id of each node is kept, so a resumable session is picked up again on every
+     * connection, even after the bot restarts. Only used while `resumable` is enabled.
+     * @type {SessionStore | undefined}
+     */
+    store?: SessionStore;
+}
+
+/**
+ * A place to keep session ids. A `Map` works for a single process; use a file or a database to resume after
+ * a restart. Anyone who can read it and reach the node can control its players.
+ */
+export interface SessionStore {
+    /**
+     *
+     * Get the session id saved for a node.
+     * @param {string} nodeId The id of the node.
+     * @returns {Awaitable<string | null | undefined>} The session id, if there is one.
+     */
+    get(nodeId: string): Awaitable<string | null | undefined>;
+    /**
+     *
+     * Save the session id of a node.
+     * @param {string} nodeId The id of the node.
+     * @param {string} sessionId The session id to save.
+     */
+    set(nodeId: string, sessionId: string): unknown;
 }
 
 export interface NodePlayerMoveOptions {

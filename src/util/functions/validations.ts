@@ -2,7 +2,7 @@ import { OptionError } from "../../classes/Errors";
 import { QueueStorageAdapter } from "../../classes/storage/adapters/QueueAdapter";
 import { type ParsedQuery, SourceRegistry } from "../../registry/SourceRegistry";
 import type { HoshimiOptions, SearchSource } from "../../types/Manager";
-import type { NodeOptions, NodeSortFilter, SearchQuery, SourceName } from "../../types/Node";
+import type { NodeOptions, NodeSortFilter, SearchQuery, SessionStore, SourceName } from "../../types/Node";
 import type { PlayerOptions } from "../../types/Player";
 import { UrlRegex } from "../constants";
 import { isPlainObject } from "./utils";
@@ -154,6 +154,12 @@ function validateManagerOptions(options: HoshimiOptions): void {
                 typeof options.nodeOptions.sessionOptions.resumeFn !== "function"
             )
                 throw new OptionError("The manager option 'options.nodeOptions.sessionOptions.resumeFn' must be a function.");
+
+            const store: SessionStore | undefined = options.nodeOptions.sessionOptions.store;
+            if (typeof store !== "undefined" && (typeof store?.get !== "function" || typeof store.set !== "function"))
+                throw new OptionError(
+                    "The manager option 'options.nodeOptions.sessionOptions.store' must have a 'get' and a 'set' function.",
+                );
         }
 
         if (isPlainObject(options.nodeOptions.moveOptions)) {

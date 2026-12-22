@@ -5,7 +5,7 @@ import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, Websocke
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure } from "../../types/Structures";
-import { settlePlayers, stringify } from "../functions/utils";
+import { getSessionStore, settlePlayers, stringify } from "../functions/utils";
 import {
     lyricsFound,
     lyricsLine,
@@ -319,6 +319,12 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                         );
 
                         await this.updateSession({ resuming, timeout });
+
+                        try {
+                            await getSessionStore.call(this)?.set(this.id, payload.sessionId);
+                        } catch (error) {
+                            this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+                        }
                     }
 
                     this.nodeManager.manager.debug(

@@ -106,6 +106,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
             timeout: 60,
             byLibrary: false,
             resumeFn: resumeByLibrary,
+            store: undefined,
         },
         moveOptions: {
             filterBy: NodeSortTypes.Penalties,

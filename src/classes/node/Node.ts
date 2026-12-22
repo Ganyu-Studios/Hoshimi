@@ -12,6 +12,7 @@ import {
     type NodeOptions,
     type ResumableHeaders,
     type SearchQuery,
+    type SessionStore,
     State,
     type Stats,
     type UserAgent,
@@ -35,10 +36,85 @@ import {
 } from "../../types/Structures";
 import { HoshimiAgent, HoshimiDefaultOptions } from "../../util/constants";
 import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../util/events/websocket";
-import { readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
+import { getSessionStore, readySession, settlePlayers, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
 import { NodeBreaker } from "./Breaker";
+
+/**
+ *
+ * Open the websocket.
+ * @param {Node} this The node to connect.
+ * @param {State} previous The state to go back to when the socket cannot be created.
+ * @returns {void}
+ */
+function openSocket(this: Node, previous: State): void {
+    // `Client-Name` is the bot's name as Discord gives it, so it can hold anything a user can
+    // type. Everything that reaches a header goes through the same cleaning, since one bad
+    // character makes the WebSocket constructor throw and leaves the node unusable.
+    const headers: ResumableHeaders = {
+        Authorization: this.options.password,
+        "User-Id": this.nodeManager.manager.options.client.id,
+        "Client-Name": toHeaderValue(this.nodeManager.manager.options.client.username!, HoshimiDefaultOptions.client.username),
+        "User-Agent": toHeaderValue(this.rest.userAgent, HoshimiAgent) as UserAgent,
+    };
+
+    if (this.options.sessionId) {
+        headers["Session-Id"] = this.options.sessionId;
+        this.sessionId = this.options.sessionId;
+
+        this.nodeManager.manager.debug(
+            DebugLevels.Node,
+            `[Socket] -> [${this.id}]: The session id is present. | Session: ${this.options.sessionId} | Resuming: ${this.session.resuming}`,
+        );
+    }
+
+    // A throw here — a malformed address, a header the cleaning could not save — would otherwise
+    // leave the state on `Connecting`, and every later attempt returns early on that, so the node
+    // would stay dead for the rest of the process instead of retrying.
+    try {
+        this.ws = new WebSocket(this.address, { headers: { ...headers } });
+    } catch (error) {
+        this.state = previous;
+        throw error;
+    }
+
+    this.ws.on("upgrade", onOpen.bind(this));
+    this.ws.on("message", onMessage.bind(this));
+    this.ws.on("error", onError.bind(this));
+    this.ws.on("close", onClose.bind(this));
+
+    this.nodeManager.manager.debug(
+        DebugLevels.Node,
+        `[Socket] -> [${this.id}]: Connecting to ${this.address} | State: ${this.state} | Session: ${this.sessionId} | Resumed: ${this.session.resuming} | Penalties: ${this.penalties} | Reconnects: ${this.retryAmount}`,
+    );
+}
+
+/**
+ *
+ * Open the websocket with the session id saved for the node, or without one when the store fails.
+ * @param {Node} this The node to connect.
+ * @param {SessionStore} store The store to read.
+ * @param {State} previous The state to go back to when the socket cannot be created.
+ * @returns {Promise<void>}
+ */
+async function connectStored(this: Node, store: SessionStore, previous: State): Promise<void> {
+    try {
+        const sessionId: string | null | undefined = await store.get(this.id);
+        if (sessionId) this.options.sessionId = sessionId;
+    } catch (error) {
+        this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    }
+
+    // The node was disconnected, destroyed or connected again while the store was read.
+    if (this.state !== State.Connecting || this.ws) return;
+
+    try {
+        openSocket.call(this, previous);
+    } catch (error) {
+        this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    }
+}
 
 /**
  * Class representing a Lavalink node.
@@ -415,45 +491,15 @@ export class Node {
 
         this.state = State.Connecting;
 
-        // `Client-Name` is the bot's name as Discord gives it, so it can hold anything a user can
-        // type. Everything that reaches a header goes through the same cleaning, since one bad
-        // character makes the WebSocket constructor throw and leaves the node unusable.
-        const headers: ResumableHeaders = {
-            Authorization: this.options.password,
-            "User-Id": this.nodeManager.manager.options.client.id,
-            "Client-Name": toHeaderValue(this.nodeManager.manager.options.client.username!, HoshimiDefaultOptions.client.username),
-            "User-Agent": toHeaderValue(this.rest.userAgent, HoshimiAgent) as UserAgent,
-        };
-
-        if (this.options.sessionId) {
-            headers["Session-Id"] = this.options.sessionId;
-            this.sessionId = this.options.sessionId;
-
-            this.nodeManager.manager.debug(
-                DebugLevels.Node,
-                `[Socket] -> [${this.id}]: The session id is present. | Session: ${this.options.sessionId} | Resuming: ${this.session.resuming}`,
-            );
+        const store: SessionStore | undefined = getSessionStore.call(this);
+        if (!store) {
+            openSocket.call(this, previous);
+            return;
         }
 
-        // A throw here — a malformed address, a header the cleaning could not save — would otherwise
-        // leave the state on `Connecting`, and every later attempt returns early on that, so the node
-        // would stay dead for the rest of the process instead of retrying.
-        try {
-            this.ws = new WebSocket(this.address, { headers: { ...headers } });
-        } catch (error) {
-            this.state = previous;
-            throw error;
-        }
+        this.ws = null;
 
-        this.ws.on("upgrade", onOpen.bind(this));
-        this.ws.on("message", onMessage.bind(this));
-        this.ws.on("error", onError.bind(this));
-        this.ws.on("close", onClose.bind(this));
-
-        this.nodeManager.manager.debug(
-            DebugLevels.Node,
-            `[Socket] -> [${this.id}]: Connecting to ${this.address} | State: ${this.state} | Session: ${this.sessionId} | Resumed: ${this.session.resuming} | Penalties: ${this.penalties} | Reconnects: ${this.retryAmount}`,
-        );
+        void connectStored.call(this, store, previous);
     }
 
     /**
