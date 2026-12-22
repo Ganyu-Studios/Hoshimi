@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { type HoshimiMetric, MetricTypes } from "../../src/types/Manager";
+import { OpCodes } from "../../src/types/Node";
+import { PlayerEventType } from "../../src/types/Player";
 import { connect, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;
@@ -57,7 +59,7 @@ describe("onMetric", () => {
         await until(() => metrics.some(({ type }) => type === MetricTypes.Message));
 
         expect(metrics.filter(({ type }) => type === MetricTypes.Message)).toEqual([
-            { type: MetricTypes.Message, node: "node-1", op: "event", event: "TrackStartEvent", duration },
+            { type: MetricTypes.Message, node: "node-1", op: OpCodes.Event, event: PlayerEventType.TrackStart, duration },
         ]);
     });
 
