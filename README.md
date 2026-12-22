@@ -145,6 +145,70 @@ hoshimi.on(EventNames.Debug, (level, message) => {
 same way. There are events for nodes, players, tracks, the queue and lyrics; your editor will list
 them all from the enum.
 
+### Repeating failed requests
+
+Repeats reads and deletions that failed because the node was busy or unreachable, with a growing delay.
+Player updates are never repeated, since that could start a song twice:
+
+```typescript
+new Hoshimi({ restOptions: { retry: { maxAmount: 3, delay: 250 } } /* ... */ });
+```
+
+### Emptying a node
+
+Before you update or remove a node, `drain()` moves its players to other nodes and keeps new ones off it:
+
+```typescript
+const node = hoshimi.nodeManager.get("node1");
+
+await node?.drain(); // resolves when no player is left
+node?.destroy();
+```
+
+### Avoiding a failing node
+
+After too many failures in a row a node is not chosen for new players or moves. It is tested after a delay
+and used again once it answers. When it is the only node left, it is still used:
+
+```typescript
+new Hoshimi({ nodeOptions: { breaker: { maxAmount: 5, delay: 30_000 } } /* ... */ });
+```
+
+### Choosing nodes by region
+
+Give each node the voice regions it is close to, and each player the region of its channel. When no node
+of that region is available, every node is considered:
+
+```typescript
+const nodes = [
+    { host: "eu.example.com", port: 2333, password: "youshallnotpass", regions: ["rotterdam", "frankfurt"] },
+    { host: "us.example.com", port: 2333, password: "youshallnotpass", regions: ["us-east"] },
+];
+
+hoshimi.createPlayer({ guildId, voiceId, region: channel.rtcRegion ?? undefined });
+```
+
+### Resuming after a restart
+
+With a session store, Hoshimi picks up the session it had on each node, even after the bot restarts. The
+node keeps playing for `timeout` seconds, and `nodeResumed` gives you the players it still has:
+
+```typescript
+new Hoshimi({
+    nodeOptions: {
+        sessionOptions: {
+            resumable: true,
+            timeout: 60,
+            store: {
+                get: (nodeId) => redis.get(`session:${nodeId}`),
+                set: (nodeId, sessionId) => redis.set(`session:${nodeId}`, sessionId),
+            },
+        },
+    },
+    // ...
+});
+```
+
 ### Keeping search results
 
 Answer repeated searches from memory, and send identical searches made at the same time once:

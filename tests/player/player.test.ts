@@ -136,6 +136,7 @@ describe("Player", () => {
         const nodeMock = {
             id: "node-1",
             state: State.Connected,
+            breaker: { isOpen: false },
             options: { host: "localhost", port: 2333, password: "pass" },
             destroyPlayer: vi.fn().mockResolvedValue(undefined),
             stopPlayer: vi.fn().mockResolvedValue(null),

@@ -1,11 +1,22 @@
 import { MergeError } from "../../classes/Errors";
 import type { TrackRequester } from "../../classes/Track";
 import { DebugLevels, type DeepRequired, type RestOrArray } from "../../types/Manager";
-import { State } from "../../types/Node";
+import { type SessionStore, State } from "../../types/Node";
 import type { PlayerScope } from "../../types/Player";
 import type { UpdatePlayerInfo } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
 import type { PromiseWithResolvers } from "../../types/Utility";
+
+/**
+ *
+ * Get the store for the session id of a node, only while the session is resumable.
+ * @param {NodeStructure} this The node to get the store of.
+ * @returns {SessionStore | undefined} The store, if there is one to use.
+ */
+export function getSessionStore(this: NodeStructure): SessionStore | undefined {
+    const { resumable, store } = this.nodeManager.manager.options.nodeOptions.sessionOptions;
+    return resumable ? store : undefined;
+}
 
 /**
  *

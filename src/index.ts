@@ -3,6 +3,7 @@ export * from "./classes/Errors";
 export * from "./classes/Hoshimi";
 
 // Exports related to the node, lyrics manager, node manager and the rest.
+export * from "./classes/node/Breaker";
 export * from "./classes/node/Lyrics";
 export * from "./classes/node/Manager";
 export * from "./classes/node/Node";

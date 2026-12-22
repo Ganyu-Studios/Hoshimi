@@ -103,6 +103,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     },
     restOptions: {
         restTimeout: 10000,
+        retry: {
+            maxAmount: 0,
+            delay: 250,
+        },
     },
     nodeOptions: {
         userAgent: HoshimiAgent,
@@ -112,6 +116,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
             timeout: 60,
             byLibrary: false,
             resumeFn: resumeByLibrary,
+            store: undefined,
         },
         moveOptions: {
             filterBy: NodeSortTypes.Penalties,
@@ -119,6 +124,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         },
         heartbeatOptions: {
             interval: 30000,
+        },
+        breaker: {
+            maxAmount: 0,
+            delay: 30000,
         },
     },
     queueOptions: {
