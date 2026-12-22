@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventNames } from "../../src/types/Manager";
+import { OpCodes } from "../../src/types/Node";
 import { connect, next, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;
@@ -26,7 +27,7 @@ const freeze = async (position = 5_000, connected = true): Promise<void> => {
 
 const report = async (position: number, connected = true): Promise<void> => {
     const updated = next(context.manager, EventNames.PlayerUpdate);
-    context.server.send({ op: "playerUpdate", guildId: "g", state: { position, connected, time: Date.now(), ping: 1 } });
+    context.server.send({ op: OpCodes.PlayerUpdate, guildId: "g", state: { position, connected, time: Date.now(), ping: 1 } });
     await updated;
     await new Promise(setImmediate);
 };
