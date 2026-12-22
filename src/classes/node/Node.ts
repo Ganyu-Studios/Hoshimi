@@ -582,6 +582,7 @@ export class Node {
         this.session.resuming = false;
 
         if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+        this.reconnectTimeout = null;
 
         this.nodeManager.manager.emit(EventNames.NodeDisconnect, this);
     }
@@ -615,6 +616,7 @@ export class Node {
         this.session.resuming = false;
 
         if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+        this.reconnectTimeout = null;
 
         this.nodeManager.manager.emit(EventNames.NodeDestroy, this, destroy);
         this.nodeManager.delete(this.id);

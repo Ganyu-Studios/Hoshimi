@@ -309,6 +309,20 @@ describe("Node", () => {
         expect(connectSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("reconnect works again after a disconnect during a pending retry", () => {
+        vi.useFakeTimers();
+
+        const { node } = createNode({ id: "123", username: "bot" }, { retryBackoff: false });
+        const connectSpy = vi.spyOn(node, "connect").mockImplementation(() => undefined);
+
+        node.reconnect();
+        node.disconnect();
+        node.reconnect();
+        vi.advanceTimersByTime(60);
+
+        expect(connectSpy).toHaveBeenCalledOnce();
+    });
+
     it("reconnect emits error and destroys when retries are exhausted", () => {
         vi.useFakeTimers();
 
