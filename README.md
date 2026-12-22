@@ -166,6 +166,19 @@ new Hoshimi({ urlFilter: { allow: ["youtube.com", "soundcloud.com"], block: [/\.
 
 A refused search rejects with an `UrlFilterError`. Redirects are followed by the node, so they are not checked.
 
+### Collecting metrics
+
+Count and time the requests and messages of your nodes with the metrics library of your choice:
+
+```typescript
+new Hoshimi({
+    onMetric: (metric) => {
+        if (metric.type === "request") requestTime.observe({ route: metric.route, status: metric.status }, metric.duration);
+    },
+    /* ... */
+});
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

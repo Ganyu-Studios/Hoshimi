@@ -245,9 +245,14 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
     if (Array.isArray(message)) message = Buffer.concat(message);
     else if (message instanceof ArrayBuffer) message = Buffer.from(message);
 
+    const startedAt: number = performance.now();
+    let received: LavalinkEventPayload | null = null;
+
     try {
         const payload: LavalinkEventPayload = JSON.parse(message.toString());
         if (!payload.op) return;
+
+        received = payload;
 
         this.nodeManager.manager.emit(EventNames.NodeRaw, this, payload);
 
@@ -345,6 +350,15 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
         this.nodeManager.manager.debug(DebugLevels.Node, () => `[Socket] -> [${this.id}]: Received payload: ${stringify(payload)}`);
     } catch (error) {
         this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    } finally {
+        if (received)
+            this.nodeManager.manager.metric({
+                type: "message",
+                node: this.id,
+                op: received.op,
+                event: received.op === OpCodes.Event ? received.type : undefined,
+                duration: performance.now() - startedAt,
+            });
     }
 }
 

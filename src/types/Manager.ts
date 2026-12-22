@@ -8,6 +8,7 @@ import type {
     LoadType,
     NodeDestroyInfo,
     NodeOptions,
+    OpCodes,
     Playlist,
     PluginInfo,
     Ready,
@@ -27,7 +28,7 @@ import type {
     WebSocketClosedEvent,
 } from "./Player";
 import type { HoshimiQueueOptions } from "./Queue";
-import type { HoshimiRestOptions, LavalinkPlayer } from "./Rest";
+import type { HoshimiRestOptions, HttpMethods, LavalinkPlayer } from "./Rest";
 import type { NodeStructure, PlayerStructure, QueueStructure, TrackStructure } from "./Structures";
 
 /**
@@ -504,6 +505,11 @@ export interface HoshimiOptions {
      */
     defaultSearchSource?: SearchSource;
     /**
+     * Called for each request and each message of a node, to count and time them with any metrics library.
+     * @param {HoshimiMetric} metric What happened, and how long it took.
+     */
+    onMetric?(metric: HoshimiMetric): void;
+    /**
      * The links that can be searched, for example to keep users from making the node open internal addresses.
      * @type {UrlFilterOptions | undefined}
      */
@@ -813,6 +819,78 @@ export interface UrlFilterOptions {
      */
     block?: (string | RegExp)[];
 }
+
+/**
+ * A request that was sent to a node.
+ */
+export interface RequestMetric {
+    /**
+     * The type of the metric.
+     * @type {"request"}
+     */
+    type: "request";
+    /**
+     * The id of the node.
+     * @type {string}
+     */
+    node: string;
+    /**
+     * The method of the request.
+     * @type {HttpMethods}
+     */
+    method: HttpMethods;
+    /**
+     * The route of the request, with names in place of the session and guild ids.
+     * @type {string}
+     */
+    route: string;
+    /**
+     * The status of the answer, or null when the node did not answer.
+     * @type {number | null}
+     */
+    status: number | null;
+    /**
+     * How long the node took to answer in milliseconds.
+     * @type {number}
+     */
+    duration: number;
+}
+
+/**
+ * A message that was received from a node.
+ */
+export interface MessageMetric {
+    /**
+     * The type of the metric.
+     * @type {"message"}
+     */
+    type: "message";
+    /**
+     * The id of the node.
+     * @type {string}
+     */
+    node: string;
+    /**
+     * The operation code of the message.
+     * @type {OpCodes}
+     */
+    op: OpCodes;
+    /**
+     * The type of the player event, when it is one.
+     * @type {string | undefined}
+     */
+    event?: string;
+    /**
+     * How long it took to handle in milliseconds, with the wait for earlier events of the player.
+     * @type {number}
+     */
+    duration: number;
+}
+
+/**
+ * What the `onMetric` option is called with.
+ */
+export type HoshimiMetric = RequestMetric | MessageMetric;
 
 /**
  * The query options.

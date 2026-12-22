@@ -106,6 +106,9 @@ function validateManagerOptions(options: HoshimiOptions): void {
             if (!(options.urlFilter[list] ?? []).every((entry): boolean => typeof entry === "string" || entry instanceof RegExp))
                 throw new OptionError(`The manager option 'options.urlFilter.${list}' must only have strings and regular expressions.`);
 
+    if (typeof options.onMetric !== "undefined" && typeof options.onMetric !== "function")
+        throw new OptionError("The manager option 'options.onMetric' must be a function.");
+
     if (isPlainObject(options.queueOptions)) {
         assertNonNegativeInteger(options.queueOptions.maxHistory, "options.queueOptions.maxHistory");
 

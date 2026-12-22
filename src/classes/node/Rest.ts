@@ -184,7 +184,26 @@ export class Rest {
                 `[Rest] -> [${this.node.id} : ${options.method}]: Url: ${this.restUrl} | Endpoint: ${options.endpoint} | Params: ${url.search} | Body: ${body ?? "None"}`,
         );
 
-        const response = await fetch(url.toString(), fetchOptions).finally((): void => clearTimeout(timeout));
+        const startedAt: number = performance.now();
+        let status: number | null = null;
+        let response: Response;
+
+        try {
+            response = await fetch(url.toString(), fetchOptions);
+            status = response.status;
+        } finally {
+            clearTimeout(timeout);
+
+            this.node.nodeManager.manager.metric({
+                type: "request",
+                node: this.node.id,
+                method: options.method,
+                route: options.endpoint.replace(/(\/sessions\/)[^/]+/, "$1:sessionId").replace(/(\/players\/)[^/]+/, "$1:guildId"),
+                status,
+                duration: performance.now() - startedAt,
+            });
+        }
+
         if (!response.ok) {
             const restError = (await response.json().catch((): null => null)) as LavalinkRestError | null;
 

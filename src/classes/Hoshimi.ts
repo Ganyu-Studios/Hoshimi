@@ -6,6 +6,7 @@ import {
     DestroyReasons,
     EventNames,
     type HoshimiEvents,
+    type HoshimiMetric,
     type HoshimiOptions,
     type QueryResult,
     type RequiredHoshimiOptions,
@@ -530,6 +531,20 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
         this.emit(EventNames.PlayerCreate, player);
 
         return player;
+    }
+
+    /**
+     *
+     * Report a metric to the `onMetric` option. An error in there does not reach the player.
+     * @param {HoshimiMetric} metric The metric to report.
+     * @returns {void}
+     */
+    public metric(metric: HoshimiMetric): void {
+        try {
+            this.options.onMetric(metric);
+        } catch (error) {
+            this.debug(DebugLevels.Manager, `[Manager] -> [Metric] The onMetric option failed: ${error}`);
+        }
     }
 
     /**
