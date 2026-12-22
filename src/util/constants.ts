@@ -91,8 +91,22 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     nodes: [{ host: "localhost", port: 2333, password: "youshallnotpass" }],
     sendPayload: () => {},
     defaultSearchSource: SearchSources.Youtube,
+    onMetric: () => {},
+    urlFilter: {
+        allow: [],
+        block: [],
+    },
+    searchCache: {
+        ttl: 0,
+        maxSize: 100,
+        storage: undefined,
+    },
     restOptions: {
         restTimeout: 10000,
+        retry: {
+            maxAmount: 0,
+            delay: 250,
+        },
     },
     nodeOptions: {
         userAgent: HoshimiAgent,
@@ -102,6 +116,7 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
             timeout: 60,
             byLibrary: false,
             resumeFn: resumeByLibrary,
+            store: undefined,
         },
         moveOptions: {
             filterBy: NodeSortTypes.Penalties,
@@ -109,6 +124,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         },
         heartbeatOptions: {
             interval: 30000,
+        },
+        breaker: {
+            maxAmount: 0,
+            delay: 30000,
         },
     },
     queueOptions: {

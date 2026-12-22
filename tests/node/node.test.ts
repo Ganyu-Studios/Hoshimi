@@ -58,12 +58,15 @@ function createNode(client?: { id?: string; username?: string }, overrides: Part
                 sendPayload: vi.fn(),
                 nodes: [],
                 defaultSearchSource: SearchSources.Youtube,
+                urlFilter: { allow: [], block: [] },
+                searchCache: { ttl: 0 },
                 playerOptions: {
                     requesterFn: <T>(requester: unknown) => requester as T,
                 },
                 nodeOptions: {
                     userAgent: "hoshimi-test/v1 (https://example.com)",
                     closeOnError: true,
+                    breaker: { maxAmount: 0, delay: 30000 },
                     sessionOptions: {
                         resumable: false,
                         timeout: 120,

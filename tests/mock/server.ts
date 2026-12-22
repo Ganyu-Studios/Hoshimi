@@ -29,11 +29,17 @@ export interface MockLavalink {
     readonly requests: MockRequest[];
     /** Every track the server started, in order. */
     readonly starts: { guildId: string; encoded: string }[];
+    /** The starts of a track that the same player had already started. */
+    readonly duplicates: { guildId: string; encoded: string }[];
     info: Record<string, unknown>;
     /** Runs before each request: return a status to fail it, or wait to slow it down. */
     intercept: ((request: MockRequest) => number | undefined | Promise<number | undefined>) | null;
+    /** Answers a request the mock does not know, such as the ones of a plugin. */
+    respond: ((request: MockRequest) => { status: number; body?: unknown } | undefined) | null;
     /** The options that point a node at this server, reconnecting quickly. */
     readonly options: NodeOptions;
+    /** Answers a search. */
+    load(identifier: string): Record<string, unknown>;
     send(payload: Record<string, unknown>): void;
     event(guildId: string, type: PlayerEventType | string, data?: Record<string, unknown>): void;
     /** End the current track of a player, as when it finishes or fails. */
@@ -52,6 +58,7 @@ export interface MockLavalink {
 export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
     const http = createServer((request, response) => void handle(request, response));
     const sockets = new WebSocketServer({ noServer: true });
+    const started: WeakMap<MockPlayer, Set<string>> = new WeakMap();
     let current: WebSocket | null = null;
     let sessions = 0;
     let session: string | null = null;
@@ -62,8 +69,11 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
         players: new Map(),
         requests: [],
         starts: [],
+        duplicates: [],
         info: { sourceManagers: ["youtube", "http"], filters: ["timescale", "volume"], plugins: [] },
         intercept: null,
+        load,
+        respond: null,
         get options() {
             const { port } = http.address() as AddressInfo;
             return { id: server.id, host: "127.0.0.1", port, password: "pass", retryAmount: 1_000, retryDelay: 10, retryBackoff: false };
@@ -125,8 +135,11 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
         const failure = await server.intercept?.(request);
         if (failure) return reply(failure, { timestamp: Date.now(), status: failure, error: "Error", message: "mock", path: url.pathname });
 
+        const answer = server.respond?.(request);
+        if (answer) return reply(answer.status, answer.body);
+
         if (url.pathname === "/v4/info") return reply(200, server.info);
-        if (url.pathname === "/v4/loadtracks") return reply(200, load(url.searchParams.get("identifier") ?? ""));
+        if (url.pathname === "/v4/loadtracks") return reply(200, server.load(url.searchParams.get("identifier") ?? ""));
         if (!url.pathname.startsWith("/v4/sessions/")) return reply(404, {});
         if (sessionId !== session)
             return reply(404, { timestamp: 0, status: 404, error: "Not Found", message: "Session not found", path: "" });
@@ -163,6 +176,10 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
             server.end(guildId, TrackEndReason.Replaced);
             player.track = track;
             server.starts.push({ guildId, encoded: track.encoded });
+
+            const previous = started.get(player) ?? new Set();
+            if (previous.has(track.encoded)) server.duplicates.push({ guildId, encoded: track.encoded });
+            started.set(player, previous.add(track.encoded));
             server.event(guildId, PlayerEventType.TrackStart, { track });
         }
 
