@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { OpCodes } from "../../src/types/Node";
 import { PlayerEventType, TrackEndReason } from "../../src/types/Player";
 import type { NodeStructure, PlayerStructure } from "../../src/types/Structures";
 import { resumeByLibrary } from "../../src/util/events/player";
@@ -125,7 +126,11 @@ describe("move() together with other events and commands", () => {
         const player = await start();
         await player.move("node-2");
         context.servers[0]!.event("g", PlayerEventType.TrackEnd, { track: { encoded: "enc-A" }, reason: TrackEndReason.LoadFailed });
-        context.servers[0]!.send({ op: "playerUpdate", guildId: "g", state: { position: 99_000, connected: true, time: 1, ping: 1 } });
+        context.servers[0]!.send({
+            op: OpCodes.PlayerUpdate,
+            guildId: "g",
+            state: { position: 99_000, connected: true, time: 1, ping: 1 },
+        });
         await settle();
 
         expect(player.queue.current?.info.title).toBe("A");
