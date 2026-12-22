@@ -47,6 +47,24 @@ describe("move() together with other events and commands", () => {
         expect(titles(player)).toEqual(["C"]);
     });
 
+    it("plays the next track when the end of the moved one arrives after the move started it again", async () => {
+        const player = await start();
+        during(
+            1,
+            ({ body }) => body?.track?.encoded === "enc-A",
+            () =>
+                context.servers[1]!.event("g", PlayerEventType.TrackEnd, {
+                    track: { encoded: "enc-A" },
+                    reason: TrackEndReason.LoadFailed,
+                }),
+        );
+        await player.move("node-2");
+        await settle();
+
+        expect(player.queue.current?.info.title).toBe("B");
+        expect(remote(1)?.track?.encoded).toBe("enc-B");
+    });
+
     it("does not create the player on the old node again when a command runs during the move", async () => {
         const player = await start();
         during(

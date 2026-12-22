@@ -277,7 +277,8 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
 
         if (await isTakenOver.call(this, current, "the next track")) return;
 
-        await this.play({ noReplace: true });
+        // A move may have just started the ended track again, which the next track has to replace.
+        await this.play({ noReplace: !(await this.data.get("internal_nodeChange")) });
 
         return;
     }
@@ -291,7 +292,7 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
 
     if (await isTakenOver.call(this, current, "the next track")) return;
 
-    await this.play({ noReplace: true });
+    await this.play({ noReplace: !(await this.data.get("internal_nodeChange")) });
 
     return;
 }
