@@ -572,7 +572,9 @@ export class Node {
         if (this.ws) {
             this.ws.removeAllListeners();
             // Closing a socket that is still connecting emits an error, which crashes the process unhandled.
-            this.ws.on("error", (): void => {});
+            this.ws.on("error", (error): void => {
+                this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+            });
             this.ws.close(disconnect.code, disconnect.reason);
             this.ws = null;
         }
@@ -609,7 +611,9 @@ export class Node {
         if (this.ws) {
             this.ws.removeAllListeners();
             // Closing a socket that is still connecting emits an error, which crashes the process unhandled.
-            this.ws.on("error", (): void => {});
+            this.ws.on("error", (error): void => {
+                this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+            });
             this.ws.close(destroy.code, destroy.reason);
             this.ws = null;
         }
