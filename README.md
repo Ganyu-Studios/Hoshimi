@@ -161,6 +161,25 @@ new Hoshimi({
 });
 ```
 
+### Replacing a failed track
+
+`replaceFn` can return another track when one fails to load or gets stuck. The queue continues after it:
+
+```typescript
+new Hoshimi({
+    playerOptions: {
+        onError: {
+            replaceFn: async (player, track) => {
+                const query = `${track.info.title} ${track.info.author}`;
+                const result = await player.search({ query, source: "scsearch", requester: track.requester });
+                return result.tracks[0] ?? null;
+            },
+        },
+    },
+    // ...
+});
+```
+
 ### Choosing the next track yourself
 
 With `autoSkip: false` nothing starts when a track ends. The history and the events keep working, and

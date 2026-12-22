@@ -1,9 +1,9 @@
 import type { TrackRequester, TrackResolvableStructure } from "../classes/Track";
 import type { FilterSettings } from "./Filters";
-import type { DestroyReasons, Hint, NodeIdentifier, Nullable, Prettify } from "./Manager";
+import type { Awaitable, DestroyReasons, Hint, NodeIdentifier, Nullable, Prettify } from "./Manager";
 import type { Exception, LavalinkTrack, LyricsLine, LyricsResult, NodeJSON, OpCodes, UnresolvedLavalinkTrack } from "./Node";
 import type { QueueJSON } from "./Queue";
-import type { TrackStructure } from "./Structures";
+import type { PlayerStructure, TrackStructure } from "./Structures";
 
 /**
  * Partial Lavalink track type.
@@ -197,6 +197,16 @@ export interface ErrorPlayerActions {
      * @type {ErrorLimitOptions | undefined}
      */
     limit?: ErrorLimitOptions;
+    /**
+     *
+     * Find another track to play when one fails to load or gets stuck. The queue continues after it, and
+     * without a replacement the next track plays. A replacement that fails is replaced too: set
+     * {@link ErrorPlayerActions.limit} to stop trying.
+     * @param {PlayerStructure} player The player whose track failed.
+     * @param {TrackStructure} track The track that failed.
+     * @returns {Awaitable<TrackResolvableStructure | null>} The track to play instead, or null.
+     */
+    replaceFn?(player: PlayerStructure, track: TrackStructure): Awaitable<TrackResolvableStructure | null>;
 }
 
 /**

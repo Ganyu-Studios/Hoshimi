@@ -1,3 +1,4 @@
+import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import {
     type LavalinkPlayerVoice,
@@ -301,7 +302,20 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
-    const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped;
+    let replacement: TrackResolvableStructure | null = null;
+
+    if (isStuck || payload.reason === TrackEndReason.LoadFailed) {
+        try {
+            replacement = await this.manager.options.playerOptions.onError.replaceFn(this, current);
+        } catch (error) {
+            this.manager.emit(EventNames.PlayerError, this, error);
+        }
+
+        if (await isTakenOver.call(this, current, "the replacement")) return;
+        if (replacement) await this.queue.unshift(replacement);
+    }
+
+    const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped && !replacement;
 
     if (!this.queue.size && !repeat && this.loop !== LoopMode.Queue) return queueEnd.call(this, current, payload);
 
