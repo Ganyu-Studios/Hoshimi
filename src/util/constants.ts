@@ -140,6 +140,10 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
             },
             replaceFn: () => null,
         },
+        onStall: {
+            threshold: 0,
+            recover: false,
+        },
     },
     client: {
         id: "0",

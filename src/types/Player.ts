@@ -285,6 +285,30 @@ export interface HoshimiPlayerOptions {
      * @default true
      */
     autoSkip?: boolean;
+    /**
+     * The options for detecting a player that is playing but whose position stopped moving.
+     * @type {StallPlayerActions | undefined}
+     */
+    onStall?: StallPlayerActions;
+}
+
+/**
+ * The options for actions taken when a player stalls.
+ */
+export interface StallPlayerActions {
+    /**
+     * How long the position has to stand still before `playerStalled` is emitted, in milliseconds. It is
+     * checked each time the node reports the position (every 5 seconds by default). Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    threshold?: number;
+    /**
+     * Whether to play the track again from where it stalled. If it stalls there again, the next track plays.
+     * @type {boolean | undefined}
+     * @default false
+     */
+    recover?: boolean;
 }
 
 /**

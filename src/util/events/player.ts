@@ -460,6 +460,91 @@ export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): 
 }
 
 /**
+ * Where the position of a player stands still.
+ */
+interface StillPosition {
+    /**
+     * The track that is playing.
+     * @type {TrackStructure}
+     */
+    track: TrackStructure;
+    /**
+     * The last position the node reported.
+     * @type {number}
+     */
+    position: number;
+    /**
+     * When that position was first reported.
+     * @type {number}
+     */
+    since: number;
+    /**
+     * Whether the stall was already handled.
+     * @type {boolean}
+     */
+    handled: boolean;
+}
+
+/**
+ * The last position of each player that is being watched, only while it plays.
+ * @type {WeakMap<PlayerStructure, StillPosition>}
+ */
+const positions: WeakMap<PlayerStructure, StillPosition> = new WeakMap();
+
+/**
+ * Where each player was last played again after a stall.
+ * @type {WeakMap<PlayerStructure, Pick<StillPosition, "track" | "position">>}
+ */
+const recoveries: WeakMap<PlayerStructure, Pick<StillPosition, "track" | "position">> = new WeakMap();
+
+/**
+ *
+ * Emit `playerStalled` when the position stood still for too long, and recover when that is enabled.
+ * @param {PlayerStructure} this The player that was updated.
+ * @param {PlayerUpdate} payload The update the node sent.
+ * @returns {Promise<void>}
+ */
+export async function checkStall(this: PlayerStructure, payload: PlayerUpdate): Promise<void> {
+    const { threshold, recover } = this.manager.options.playerOptions.onStall;
+    const { position, connected } = payload.state;
+    const track: TrackStructure | null = this.queue.current;
+
+    if (!threshold || !track || track.info.isStream || !this.isPlaying() || !connected || this.destroyed) {
+        positions.delete(this);
+        return;
+    }
+
+    const last: StillPosition | undefined = positions.get(this);
+    if (last?.track !== track || last.position !== position) {
+        positions.set(this, { track, position, since: Date.now(), handled: false });
+        return;
+    }
+
+    if (last.handled || Date.now() - last.since < threshold) return;
+
+    last.handled = true;
+
+    this.manager.emit(EventNames.PlayerStalled, this, track, position);
+    this.manager.debug(
+        DebugLevels.Player,
+        `[Player] -> [Stall] The track: ${track.info.title} stalled at ${position} for: ${this.guildId}`,
+    );
+
+    if (!recover || (await isTakenOver.call(this, track, "the stall recovery"))) return;
+
+    const previous: Pick<StillPosition, "track" | "position"> | undefined = recoveries.get(this);
+    if (previous?.track === track && previous.position === position) {
+        await this.node.stopPlayer(this.guildId);
+        return;
+    }
+
+    recoveries.set(this, { track, position });
+    positions.delete(this);
+
+    await this.play({ track, position });
+}
+
+/**
  * The lyrics found event.
  * @param {PlayerStructure} this The player that emitted the event.
  * @param {LyricsFoundEvent} payload The payload of the event.

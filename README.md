@@ -200,6 +200,20 @@ fixes. It never rejoins after a kick or a deleted channel, and emits `playerErro
 new Hoshimi({ playerOptions: { onDisconnect: { voiceRecovery: { maxAmount: 3 } } } /* ... */ });
 ```
 
+### Stall watchdog
+
+Emits `playerStalled` when a player should be playing but its position stopped moving. Paused players and
+live streams are ignored. With `recover: true` the track is played again from that position, and skipped
+if it stalls there again:
+
+```typescript
+new Hoshimi({ playerOptions: { onStall: { threshold: 15_000, recover: true } } /* ... */ });
+
+hoshimi.on(EventNames.PlayerStalled, (player, track, position) => {
+    console.warn(`${track.info.title} stalled at ${position} in ${player.guildId}`);
+});
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

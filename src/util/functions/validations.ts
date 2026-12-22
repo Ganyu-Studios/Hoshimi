@@ -145,6 +145,15 @@ function validateManagerOptions(options: HoshimiOptions): void {
         }
     }
 
+    if (isPlainObject(options.playerOptions?.onStall)) {
+        const { threshold, recover } = options.playerOptions.onStall;
+
+        assertNonNegativeInteger(threshold, "options.playerOptions.onStall.threshold");
+
+        if (typeof recover !== "undefined" && typeof recover !== "boolean")
+            throw new OptionError("The manager option 'options.playerOptions.onStall.recover' must be a boolean.");
+    }
+
     if (isPlainObject(options.client)) {
         if (typeof options.client !== "object") throw new OptionError("The manager option 'options.client' Must be a valid object.");
         if (typeof options.client.id !== "undefined" && typeof options.client.id !== "string")

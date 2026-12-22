@@ -7,6 +7,7 @@ import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure } from "../../types/Structures";
 import { settlePlayers, stringify } from "../functions/utils";
 import {
+    checkStall,
     lyricsFound,
     lyricsLine,
     lyricsNotFound,
@@ -338,6 +339,11 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
 
             case OpCodes.PlayerUpdate: {
                 await playerUpdate.call(this, payload);
+
+                const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
+                if (player && this.nodeManager.manager.options.playerOptions.onStall.threshold)
+                    await enqueue(player, (): Promise<void> => checkStall.call(player, payload));
+
                 break;
             }
         }
