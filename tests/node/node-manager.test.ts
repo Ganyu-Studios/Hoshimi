@@ -124,7 +124,7 @@ describe("NodeManager.getLeastUsed", () => {
         const { manager } = setupNodes();
         const options = { voiceId: "v", region: "rotterdam" };
 
-        expect(manager.createPlayer({ ...options, guildId: "a" }).node.id).toBe("eu2");
-        expect(manager.createPlayer({ ...options, guildId: "b", node: "us" }).node.id).toBe("us");
+        expect(manager.playerManager.create({ ...options, guildId: "a" }).node.id).toBe("eu2");
+        expect(manager.playerManager.create({ ...options, guildId: "b", node: "us" }).node.id).toBe("us");
     });
 });

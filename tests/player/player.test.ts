@@ -143,7 +143,7 @@ describe("a player that is being destroyed", () => {
 
         const patch = vi.spyOn(player.voice, "patch");
         vi.mocked(node.destroyPlayer).mockImplementation(async () => {
-            expect(manager.getPlayer(player.guildId)).toBe(player);
+            expect(manager.playerManager.get(player.guildId)).toBe(player);
             await event(context);
         });
         await player.destroy();
@@ -197,7 +197,7 @@ describe("a player that is being destroyed", () => {
         }
         expect(manager.players.size).toBe(1_000);
 
-        await Promise.all(guilds.map((guildId) => manager.getPlayer(guildId)?.destroy()));
+        await Promise.all(guilds.map((guildId) => manager.playerManager.get(guildId)?.destroy()));
 
         const { storage } = manager.options.queueOptions;
         expect(manager.players.size).toBe(0);

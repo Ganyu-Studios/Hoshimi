@@ -48,7 +48,7 @@ export async function connect(amount = 1, options: Partial<HoshimiOptions> = {},
     manager.off(EventNames.NodeReady, count);
 
     const createPlayer = async (guildId: string, queued: string[] = []): Promise<PlayerStructure> => {
-        const player = manager.createPlayer({ guildId, voiceId: "voice-1", node: "node-1" });
+        const player = manager.playerManager.create({ guildId, voiceId: "voice-1", node: "node-1" });
         await player.connect();
         player.voice.patch({ endpoint: "endpoint", sessionId: "session", token: "token", channelId: "voice-1" });
         if (queued.length) {

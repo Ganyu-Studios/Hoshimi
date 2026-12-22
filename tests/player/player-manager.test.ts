@@ -51,8 +51,9 @@ describe("PlayerManager", () => {
         expect(manager.players).toBe(playerManager.players);
         expect(playerManager.get("g")).toBe(player);
         expect(manager.getPlayer("g")).toBe(player);
+        await expect(manager.restorePlayer(player.snapshot())).rejects.toThrow("already");
 
-        await player.destroy();
+        expect(manager.deletePlayer("g")).toBe(true);
         expect(manager.players.size).toBe(0);
     });
 });

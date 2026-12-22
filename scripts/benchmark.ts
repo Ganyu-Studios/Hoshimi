@@ -103,7 +103,7 @@ async function measure(path: string): Promise<Result> {
     await once(manager, EventNames.NodeReady);
 
     const createPlayer = async (guildId: string): Promise<void> => {
-        const player = manager.createPlayer({ guildId, voiceId: "voice" });
+        const player = manager.playerManager.create({ guildId, voiceId: "voice" });
         await player.connect();
         await manager.updateVoiceState({
             t: "VOICE_STATE_UPDATE",
@@ -130,7 +130,7 @@ async function measure(path: string): Promise<Result> {
     await received;
     const message = ((performance.now() - startedAt) * 1_000) / Messages;
 
-    for (const player of [...manager.players.values()].slice(RecoveryPlayers)) manager.deletePlayer(player.guildId);
+    for (const player of [...manager.players.values()].slice(RecoveryPlayers)) manager.playerManager.delete(player.guildId);
     for (const player of manager.players.values()) await player.play();
     state.playing.clear();
 

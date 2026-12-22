@@ -238,6 +238,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
     /**
      *
      * Get the player for the guild.
+     * @deprecated Use `manager.playerManager.get()` instead.
      * @param {string} guildId The guild id to get the player.
      * @returns {PlayerStructure | undefined} The player for the guild.
      * @example
@@ -256,6 +257,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
 
     /**
      * Delete the player for the guild.
+     * @deprecated Use `manager.playerManager.delete()` instead.
      * @param {string} guildId The guild id to delete the player.
      * @returns {boolean} If the player was deleted.
      * @example
@@ -537,6 +539,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
     /**
      *
      * Create a new player.
+     * @deprecated Use `manager.playerManager.create()` instead.
      * @param {PlayerOptions} options The options for the player.
      * @returns {Player} The created player.
      * @example
@@ -559,6 +562,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
     /**
      *
      * Rebuild a player from {@link Player.snapshot}: it joins the voice channel and goes on where it was.
+     * @deprecated Use `manager.playerManager.restore()` instead.
      * @param {PlayerSnapshot} snapshot The snapshot to restore.
      * @param {Pick<PlayerOptions, "node">} [options={}] The node to use, the least used one by default.
      * @returns {Promise<PlayerStructure>} The restored player.

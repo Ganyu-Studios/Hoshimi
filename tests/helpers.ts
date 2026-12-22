@@ -44,7 +44,7 @@ export function createRealPlayer(manager: Hoshimi, overrides?: Partial<PlayerOpt
         createRealNode(manager);
     }
 
-    const player = manager.createPlayer({
+    const player = manager.playerManager.create({
         guildId: "guild-1",
         voiceId: "voice-1",
         ...overrides,

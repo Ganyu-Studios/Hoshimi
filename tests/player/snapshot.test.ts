@@ -33,7 +33,7 @@ describe("player snapshots", () => {
     it("rebuilds the player on another bot process", async () => {
         const snapshot = await save();
         const { manager, server } = await start();
-        const player = await manager.restorePlayer(snapshot);
+        const player = await manager.playerManager.restore(snapshot);
 
         expect(player.queue.current?.info.title).toBe("A");
         expect(titles(player)).toEqual(["B", "C"]);
@@ -51,7 +51,7 @@ describe("player snapshots", () => {
         const snapshot = await save(true);
         const { manager, server } = await start();
         const started = next(manager, EventNames.TrackStart);
-        const player = await manager.restorePlayer(snapshot);
+        const player = await manager.playerManager.restore(snapshot);
         await started;
 
         expect(server.players.get("g")?.paused).toBe(true);
@@ -61,9 +61,9 @@ describe("player snapshots", () => {
     it("restores a player with nothing playing", async () => {
         const snapshot = await save();
         const { manager, server } = await start();
-        await manager.restorePlayer({ ...snapshot, queue: { ...snapshot.queue, current: null } });
+        await manager.playerManager.restore({ ...snapshot, queue: { ...snapshot.queue, current: null } });
 
-        expect(titles(manager.getPlayer("g")!)).toEqual(["B", "C"]);
+        expect(titles(manager.playerManager.get("g")!)).toEqual(["B", "C"]);
         expect(server.starts).toEqual([]);
     });
 
@@ -83,7 +83,7 @@ describe("player snapshots", () => {
         const snapshot = await save();
         const { manager } = await start();
 
-        await expect(manager.restorePlayer({ ...snapshot, version: 2 as never })).rejects.toThrow("version");
+        await expect(manager.playerManager.restore({ ...snapshot, version: 2 as never })).rejects.toThrow("version");
         expect(manager.players.size).toBe(0);
     });
 
@@ -91,8 +91,8 @@ describe("player snapshots", () => {
         const { manager, createPlayer } = await start();
         const player = await createPlayer("g", ["A"]);
 
-        await expect(manager.restorePlayer(player.snapshot())).rejects.toThrow("already");
-        expect(manager.getPlayer("g")).toBe(player);
+        await expect(manager.playerManager.restore(player.snapshot())).rejects.toThrow("already");
+        expect(manager.playerManager.get("g")).toBe(player);
     });
 
     it("leaves no half restored player when the node refuses it", async () => {
@@ -100,7 +100,7 @@ describe("player snapshots", () => {
         const { manager, server } = await start();
         server.intercept = ({ method }) => (method === "PATCH" ? 500 : undefined);
 
-        await expect(manager.restorePlayer(snapshot)).rejects.toMatchObject({ status: 500 });
+        await expect(manager.playerManager.restore(snapshot)).rejects.toMatchObject({ status: 500 });
         expect(manager.players.size).toBe(0);
     });
 });

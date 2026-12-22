@@ -368,7 +368,7 @@ export class Player {
      * @returns {Promise<QueryResult>} The search result.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * const result = await player.search({
      * 	query: "track name",
      * 	source: SearchSource.Youtube,
@@ -390,7 +390,7 @@ export class Player {
      * @returns {Promise<this>} The player instance.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.connect();
      * ```
      */
@@ -405,7 +405,7 @@ export class Player {
      * @returns {Promise<this>} The player instance.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.disconnect();
      * ```
      */
@@ -422,7 +422,7 @@ export class Player {
      * @throws {PlayerError} If there are no tracks to play.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * player.play({
      * 	track: track,
@@ -508,7 +508,7 @@ export class Player {
      * @example
      * ```ts
      * // Stop and destroy the player (default)
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * await player.stop();
      *
      * // Stop without destroying, keeping the queue for a later play()
@@ -554,7 +554,7 @@ export class Player {
      * @throws {PlayerError} If there are no tracks to skip.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.skip({ to: 2 }); // skip 2 tracks
      * player.skip(); // skip 1 track
      * ```
@@ -602,7 +602,7 @@ export class Player {
      * @throws {PlayerError} If the position is invalid.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.seek(30000); // seek to 30 seconds
      * ```
      */
@@ -630,7 +630,7 @@ export class Player {
      * @throws {PlayerError} If the target node is not found, not connected, or missing source managers.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.move("newNodeId");
      * ```
      */
@@ -723,7 +723,7 @@ export class Player {
      * @returns {Promise<void>}
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.destroy({ reason: DestroyReasons.Stop });
      * ```
      */
@@ -767,7 +767,7 @@ export class Player {
      * @returns {Promise<boolean>} The resulting paused state.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.setPaused();
      * ```
      */
@@ -800,7 +800,7 @@ export class Player {
      * @returns {Promise<void>}
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.setVolume(50); // set the volume to 50%
      * ```
      */
@@ -819,7 +819,7 @@ export class Player {
 
     /**
      *
-     * Save everything needed to rebuild the player with {@link Hoshimi.restorePlayer}. It can be stored as JSON.
+     * Save everything needed to rebuild the player with `manager.playerManager.restore()`. It can be stored as JSON.
      * @returns {PlayerSnapshot} The snapshot of the player.
      * @example
      * ```ts
@@ -852,7 +852,7 @@ export class Player {
      * @throws {PlayerError} If the loop mode is invalid.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.setLoop(LoopMode.Track);
      * ```
      */
@@ -871,7 +871,7 @@ export class Player {
      * @returns {Promise<void>}
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * player.setVoice({ voiceId: "newVoiceId" });
      * ```
      */
@@ -885,7 +885,7 @@ export class Player {
      * @returns {Promise<LavalinkPlayer | null>} The updated player data.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * const updatedPlayer = await player.updatePlayer({ volume: 50 });
      * console.log(updatedPlayer); // the updated player data
      * ```
@@ -900,7 +900,7 @@ export class Player {
      * @returns {PlayerJSON}
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * const json = player.toJSON();
      * console.log(json); // the player as a json object
      * ```

@@ -178,7 +178,7 @@ describe("move() together with other events and commands", () => {
             ({ body }) => body?.volume === 50,
             async () => {
                 await player.destroy();
-                context.manager.createPlayer({ guildId: "g", voiceId: "voice-1", node: "node-2" });
+                context.manager.playerManager.create({ guildId: "g", voiceId: "voice-1", node: "node-2" });
             },
         );
         await player.setVolume(50);

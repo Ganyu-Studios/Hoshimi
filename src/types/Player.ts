@@ -941,7 +941,7 @@ export interface LyricsMethods {
      * @returns {Promise<LyricsResult | null>} The lyrics result or null if not found.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * const lyrics = await player.lyrics.current();
      * ```
      */
@@ -954,7 +954,7 @@ export interface LyricsMethods {
      * @returns {Promise<LyricsResult | null>} The lyrics result or null if not found.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * const track = player.queue.current;
      * const lyrics = await player.lyrics.get(track);
      * ```
@@ -967,7 +967,7 @@ export interface LyricsMethods {
      * @returns {Promise<void>} Let's start the sing session!
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * await player.lyrics.subscribe();
      * ```
      */
@@ -978,7 +978,7 @@ export interface LyricsMethods {
      * @returns {Promise<void>} Let's stop the sing session!
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      * await player.lyrics.unsubscribe();
      * ```
      */

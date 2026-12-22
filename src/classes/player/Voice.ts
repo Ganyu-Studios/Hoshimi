@@ -54,7 +54,7 @@ export class PlayerVoiceState {
      * @param {PlayerStructure} player The player structure to attach this voice instance to.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   const voice = new PlayerVoiceState(player);
@@ -72,7 +72,7 @@ export class PlayerVoiceState {
      * @returns {this} The current PlayerVoiceState instance after patching.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   player.voice.patch({
@@ -96,7 +96,7 @@ export class PlayerVoiceState {
      * @returns {this} The current PlayerVoiceState instance.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   player.voice.reset();
@@ -117,7 +117,7 @@ export class PlayerVoiceState {
      * @returns {Nullable<LavalinkPlayerVoice>} The current voice data as a nullable LavalinkPlayerVoice payload.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   const voice = player.voice.toJSON();
@@ -139,7 +139,7 @@ export class PlayerVoiceState {
      * @returns {LavalinkPlayerVoice | null} The Lavalink voice payload or null if required fields are missing.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   const voice = player.voice.toNode();
@@ -163,7 +163,7 @@ export class PlayerVoiceState {
      * @param {NullableVoiceChannelUpdate} options The voice state options to update. Only include fields that need to be updated, others will be kept as is.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   await player.voice.setState({
@@ -207,7 +207,7 @@ export class PlayerVoiceState {
      * Connect the player to its configured voice channel.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   await player.voice.connect();
@@ -230,7 +230,7 @@ export class PlayerVoiceState {
      * @returns {Promise<void>}
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   await player.voice.disconnect();
@@ -258,7 +258,7 @@ export class PlayerVoiceState {
      * @returns {Promise<PlayerStructure>} The player structure after moving.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   await player.voice.move("target-voice-channel-id");
@@ -287,7 +287,7 @@ export class PlayerVoiceState {
      * @returns {Promise<PlayerStructure>} The player structure after updating mute state.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   await player.voice.mute(true);
@@ -305,7 +305,7 @@ export class PlayerVoiceState {
      * @returns {Promise<PlayerStructure>} The player structure after updating deafen state.
      * @example
      * ```ts
-     * const player = manager.getPlayer("guildId");
+     * const player = manager.playerManager.get("guildId");
      *
      * if (player) {
      *   await player.voice.deaf(true);
