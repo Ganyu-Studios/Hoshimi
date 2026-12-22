@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { LavalinkTrack, TrackResolvableStructure } from "../../src";
 import { QueueError, StorageError } from "../../src/classes/Errors";
+import { UnresolvedTrack } from "../../src/classes/Track";
 import { Structures } from "../../src/types/Structures";
 import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
 
@@ -203,6 +204,55 @@ describe("QueueUtils", () => {
 
         expect(queue.tracks.map((track) => track.encoded)).toEqual(["s-t"]);
         expect(queue.history.map((track) => track.encoded)).toEqual(["s-h"]);
+    });
+
+    it("sync restores unresolved tracks in order, with their requester and user data", async () => {
+        const manager = createRealManager();
+        createRealNode(manager);
+        const { queue } = createRealPlayer(manager);
+        const unresolved = Structures.UnresolvedTrack({ info: { title: "t2" }, userData: { note: "keep" } }, { id: "user-1" });
+
+        await queue.add([mockedTrack("t1"), unresolved, mockedTrack("t3")]);
+        // A persistent storage hands back plain JSON.
+        queue.utils.storage.get = vi.fn().mockResolvedValue(JSON.parse(JSON.stringify(queue.toJSON())));
+        queue.tracks = [];
+
+        await queue.utils.sync();
+
+        expect(queue.tracks.map((track) => track.info.title)).toEqual(["t1", "t2", "t3"]);
+        expect(queue.tracks[1]).toBeInstanceOf(UnresolvedTrack);
+        expect(queue.tracks[1]).toMatchObject({ requester: { id: "user-1" }, userData: { note: "keep" } });
+    });
+
+    it("sync stores nothing when the player is destroyed while it reads the storage", async () => {
+        const manager = createRealManager();
+        createRealNode(manager);
+        const player = createRealPlayer(manager);
+        const { storage } = player.queue.utils;
+        const stored = { tracks: [mockedTrack("s").toJSON()], history: [], current: null };
+        storage.get = vi.fn(async () => {
+            await player.destroy();
+            return stored;
+        });
+
+        await player.queue.utils.sync();
+
+        expect(await storage.has(player.guildId)).toBe(false);
+    });
+
+    it("sync keeps a track added while it reads the storage when override is false", async () => {
+        const manager = createRealManager();
+        createRealNode(manager);
+        const { queue } = createRealPlayer(manager);
+        const stored = { tracks: [mockedTrack("s").toJSON()], history: [], current: null };
+        queue.utils.storage.get = vi.fn(async () => {
+            await queue.add(mockedTrack("added"));
+            return stored;
+        });
+
+        await queue.utils.sync({ override: false });
+
+        expect(queue.tracks.map((track) => track.encoded)).toEqual(["added", "s"]);
     });
 
     it("sync merges queue when override is false", async () => {
