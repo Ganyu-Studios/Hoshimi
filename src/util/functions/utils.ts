@@ -88,8 +88,7 @@ export function stringify(input: unknown, options: StringifyOptions = {}): strin
 
             let out: object = value;
 
-            if (value instanceof Map) out = Array.from(value.entries());
-            else if (value instanceof Set) out = Array.from(value.values());
+            if (value instanceof Map || value instanceof Set) out = [...value];
             else if (value instanceof Error)
                 out = {
                     ...value,
