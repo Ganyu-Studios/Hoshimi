@@ -307,6 +307,18 @@ one shortly before the current one ends instead:
 new Hoshimi({ queueOptions: { resolveAhead: 15_000 } /* ... */ });
 ```
 
+### Managing players
+
+`playerManager` holds the players, like `nodeManager` does with the nodes. `createPlayer()`, `getPlayer()`,
+`deletePlayer()`, `restorePlayer()` and `players` are shortcuts to it:
+
+```typescript
+const player = hoshimi.playerManager.create({ guildId, voiceId });
+
+hoshimi.playerManager.get(guildId); // the same player
+hoshimi.playerManager.getByNode("node1"); // every player on that node
+```
+
 ### Saving and restoring players
 
 Save a player before the bot stops, and rebuild it afterwards with its queue, position, volume, filters,

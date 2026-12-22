@@ -454,7 +454,7 @@ export async function trackError(this: PlayerStructure, payload: TrackExceptionE
  * @returns {Promise<void>} Yeah, i don't know what to say here.
  */
 export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): Promise<void> {
-    const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
+    const player: PlayerStructure | undefined = this.nodeManager.manager.playerManager.get(payload.guildId);
     if (!player || player.node !== this) return;
 
     const oldPlayer: PlayerJSON = player.toJSON();

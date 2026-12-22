@@ -100,7 +100,7 @@ async function sendUpdate(this: Player, update: (node: NodeStructure) => Promise
 
     // The player was destroyed or moved while the node answered, so the update created it there again. The
     // guild can already have another player, which only counts when it uses this node.
-    if (this.manager.getPlayer(this.guildId)?.node !== node) await removeFrom.call(this, node);
+    if (this.manager.playerManager.get(this.guildId)?.node !== node) await removeFrom.call(this, node);
 
     return player;
 }
@@ -202,7 +202,7 @@ export class Player {
      * @type {boolean}
      */
     public get destroyed(): boolean {
-        return this.destroyPromise != null || this.manager.getPlayer(this.guildId) !== this;
+        return this.destroyPromise != null || this.manager.playerManager.get(this.guildId) !== this;
     }
 
     /**
@@ -751,7 +751,7 @@ export class Player {
                 `[Player] -> [Destroy] Error during destroy for guild: ${this.guildId} | Error: ${(error as Error).message}`,
             );
         } finally {
-            this.manager.deletePlayer(this.guildId);
+            this.manager.playerManager.delete(this.guildId);
             this.manager.emit(EventNames.PlayerDestroy, this, reason);
             this.manager.debug(DebugLevels.Player, `[Player] -> [Destroy] Destroyed player for guild: ${this.guildId} | Reason: ${reason}`);
             resolver.resolve();

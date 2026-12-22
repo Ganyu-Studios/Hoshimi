@@ -647,7 +647,7 @@ export class Node {
             throw error;
         }
 
-        const players: PlayerStructure[] = manager.players.filter((player): boolean => player.node === this);
+        const players: PlayerStructure[] = manager.playerManager.getByNode(this);
 
         await settlePlayers(players, async (player): Promise<void> => {
             if (player.destroyed || player.node !== this) return;
@@ -659,7 +659,7 @@ export class Node {
             }
         });
 
-        const left: number = manager.players.filter((player): boolean => player.node === this).length;
+        const left: number = manager.playerManager.getByNode(this).length;
         if (left) throw new NodeError({ message: `${left} player(s) could not be moved off the node.`, id: this.id });
 
         manager.debug(DebugLevels.Node, `[Node] -> [Drain] The node: ${this.id} is empty.`);

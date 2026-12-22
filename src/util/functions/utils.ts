@@ -50,7 +50,7 @@ export function updatePlayerState(node: NodeStructure, data: Partial<UpdatePlaye
         typeof data.guildId === "string" &&
         Object.keys(data.playerOptions).length > 0
     ) {
-        const player: PlayerStructure | undefined = node.nodeManager.manager.getPlayer(data.guildId);
+        const player: PlayerStructure | undefined = node.nodeManager.manager.playerManager.get(data.guildId);
         if (!player) return;
 
         if (typeof data.playerOptions.voice === "object") player.voice.patch(data.playerOptions.voice);

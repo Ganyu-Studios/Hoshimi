@@ -47,7 +47,7 @@ describe("Node REST methods", () => {
         it("updates the local player state before sending", async () => {
             const { manager, node, request } = setup(["updatePlayer"]);
             const player = { paused: false, playing: true, volume: 100 };
-            vi.spyOn(manager, "getPlayer").mockReturnValue(player as never);
+            vi.spyOn(manager.playerManager, "get").mockReturnValue(player as never);
             request.mockImplementation(async () => {
                 // by the time the request goes out the local state is already patched
                 expect(player).toMatchObject({ paused: true, playing: false, volume: 30 });
