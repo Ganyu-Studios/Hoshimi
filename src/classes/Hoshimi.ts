@@ -15,7 +15,7 @@ import {
     type VoiceState,
 } from "../types/Manager";
 import { type LavalinkSearchResponse, LoadType, State } from "../types/Node";
-import { type LavalinkPlayerVoice, type PlayerOptions, PlayerScope } from "../types/Player";
+import { type LavalinkPlayerVoice, type PlayerOptions, PlayerScope, type PlayerSnapshot } from "../types/Player";
 import { type NodeManagerStructure, type NodeStructure, type PlayerStructure, Structures, type TrackStructure } from "../types/Structures";
 import { Collection } from "../util/collection";
 import { HoshimiDefaultOptions } from "../util/constants";
@@ -526,6 +526,52 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
 
         this.players.set(options.guildId, player);
         this.emit(EventNames.PlayerCreate, player);
+
+        return player;
+    }
+
+    /**
+     *
+     * Rebuild a player from {@link Player.snapshot}: it joins the voice channel and goes on where it was.
+     * @param {PlayerSnapshot} snapshot The snapshot to restore.
+     * @param {Pick<PlayerOptions, "node">} [options={}] The node to use, the least used one by default.
+     * @returns {Promise<PlayerStructure>} The restored player.
+     * @throws {ManagerError} If the format is unknown, or the guild already has a player.
+     * @example
+     * ```ts
+     * const snapshot = JSON.parse(await readFile("player.json", "utf8"));
+     * const player = await manager.restorePlayer(snapshot);
+     * ```
+     */
+    public async restorePlayer(snapshot: PlayerSnapshot, options: Pick<PlayerOptions, "node"> = {}): Promise<PlayerStructure> {
+        if (snapshot.version !== 1) throw new ManagerError(`Unknown player snapshot version: ${snapshot.version}`);
+
+        const { guildId, voiceId, textId, selfDeaf, selfMute, volume, loop, paused, position, filters, queue } = snapshot;
+        if (this.getPlayer(guildId)) throw new ManagerError(`There is already a player for guild: ${guildId}`);
+
+        const player: PlayerStructure = this.createPlayer({ ...options, guildId, voiceId, textId, selfDeaf, selfMute, volume });
+
+        try {
+            player.setLoop(loop);
+            player.filterManager.data = structuredClone(filters);
+            for (const band of filters.equalizer ?? []) player.filterManager.bands[band.band] = { ...band };
+
+            await this.options.queueOptions.storage.set(guildId, queue);
+            await player.queue.utils.sync({ syncCurrent: true });
+
+            await player.connect();
+            await player.updatePlayer({ playerOptions: { volume, filters } });
+
+            const { current } = player.queue;
+            if (current) await player.play({ track: current, position, paused, noReplace: true });
+
+            player.paused = paused;
+        } catch (error) {
+            await player.destroy();
+            throw error;
+        }
+
+        this.debug(DebugLevels.Manager, `[Manager] -> [Restore] Restored the player for guild: ${guildId}`);
 
         return player;
     }

@@ -165,6 +165,18 @@ one shortly before the current one ends instead:
 new Hoshimi({ queueOptions: { resolveAhead: 15_000 } /* ... */ });
 ```
 
+### Saving and restoring players
+
+Save a player before the bot stops, and rebuild it afterwards with its queue, position, volume, filters,
+loop mode and voice channel:
+
+```typescript
+const snapshot = JSON.stringify(player.snapshot());
+
+// After the restart, once a node is ready:
+await hoshimi.restorePlayer(JSON.parse(snapshot));
+```
+
 ## 📜 Filters
 
 A filter is active while its key is in the payload. There is no "off" payload: `clear` removes the key,

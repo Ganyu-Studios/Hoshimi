@@ -9,6 +9,7 @@ import {
     type LyricsMethods,
     type PlayerJSON,
     type PlayerOptions,
+    type PlayerSnapshot,
     type PlayOptions,
     type SkipOptions,
     type StopOptions,
@@ -689,6 +690,33 @@ export class Player {
         this.manager.debug(DebugLevels.Player, `[Player] -> [Volume] Player volume set to ${this.volume}% for guild: ${this.guildId}`);
 
         return;
+    }
+
+    /**
+     *
+     * Save everything needed to rebuild the player with {@link Hoshimi.restorePlayer}. It can be stored as JSON.
+     * @returns {PlayerSnapshot} The snapshot of the player.
+     * @example
+     * ```ts
+     * const snapshot = player.snapshot();
+     * await writeFile("player.json", JSON.stringify(snapshot));
+     * ```
+     */
+    public snapshot(): PlayerSnapshot {
+        return {
+            version: 1,
+            guildId: this.guildId,
+            voiceId: this.voiceId ?? this.options.voiceId,
+            textId: this.textId,
+            selfDeaf: this.selfDeaf,
+            selfMute: this.selfMute,
+            volume: this.volume,
+            loop: this.loop,
+            paused: this.paused,
+            position: this.position,
+            filters: structuredClone(this.filterManager.toJSON()),
+            queue: this.queue.toJSON(),
+        };
     }
 
     /**
