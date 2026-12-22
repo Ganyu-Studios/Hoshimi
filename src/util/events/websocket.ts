@@ -1,12 +1,14 @@
 import type { IncomingMessage } from "node:http";
 import { WebSocket } from "ws";
-import { DebugLevels, EventNames } from "../../types/Manager";
+import { DebugLevels, EventNames, MetricTypes } from "../../types/Manager";
 import { type LavalinkEventPayload, NodeDestroyReasons, OpCodes, State, WebsocketCloseCodes } from "../../types/Node";
 import { PlayerEventType } from "../../types/Player";
 import type { LavalinkPlayer } from "../../types/Rest";
-import type { NodeStructure, PlayerStructure } from "../../types/Structures";
-import { settlePlayers, stringify } from "../functions/utils";
+import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
+import { getSessionStore, settlePlayers, stringify } from "../functions/utils";
 import {
+    checkStall,
+    isTakenOver,
     lyricsFound,
     lyricsLine,
     lyricsNotFound,
@@ -56,6 +58,63 @@ function enqueue(player: PlayerStructure, handler: () => Promise<void>): Promise
 }
 
 /**
+ * The players that are being moved off a lost node. Two nodes can be ready at once, and only one of them
+ * may take a player.
+ * @type {WeakSet<PlayerStructure>}
+ */
+const moving: WeakSet<PlayerStructure> = new WeakSet();
+
+/**
+ *
+ * Move a player off a lost node, unless something else already took care of it.
+ * @param {PlayerStructure} player The player to move.
+ * @param {NodeStructure} from The node that was lost.
+ * @param {NodeStructure} to The node to continue on.
+ * @returns {Promise<void>}
+ */
+async function moveFrom(player: PlayerStructure, from: NodeStructure, to: NodeStructure): Promise<void> {
+    if (player.destroyed || player.node !== from || moving.has(player)) return;
+
+    moving.add(player);
+
+    try {
+        const track: TrackStructure | null = player.queue.current;
+
+        // The lost node never confirmed a stop() made just before or during the outage.
+        if (track) await isTakenOver.call(player, track, "the track after the move");
+
+        await player.move(to);
+    } finally {
+        moving.delete(player);
+    }
+}
+
+/**
+ *
+ * Continue the players whose node is still gone on a node that is ready.
+ * @param {NodeStructure} this The node that is ready.
+ * @returns {Promise<void>}
+ */
+async function recoverPlayers(this: NodeStructure): Promise<void> {
+    const stranded: PlayerStructure[] = this.nodeManager.manager.players.filter(
+        (player): boolean => player.node !== this && player.node.state !== State.Connected,
+    );
+
+    await settlePlayers(stranded, async (player): Promise<void> => {
+        const lost: NodeStructure = player.node;
+
+        // The lost node or this one can have changed state while the player waited for its turn.
+        if (lost.state === State.Connected || this.state !== State.Connected) return;
+
+        try {
+            await moveFrom(player, lost, this);
+        } catch (error) {
+            this.nodeManager.manager.emit(EventNames.PlayerError, player, error);
+        }
+    });
+}
+
+/**
  *
  * Dispatch a player event to its handler.
  * @param {PlayerStructure} player The player the event belongs to.
@@ -85,6 +144,18 @@ async function handlePlayerEvent(player: PlayerStructure, payload: PlayerEventPa
             return lyricsNotFound.call(player, payload);
         case PlayerEventType.LyricsLine:
             return lyricsLine.call(player, payload);
+
+        //
+        // Events related to the SponsorBlock plugin.
+        //
+        case PlayerEventType.SegmentsLoaded:
+            return void player.manager.emit(EventNames.SegmentsLoaded, player, player.queue.current, payload);
+        case PlayerEventType.SegmentSkipped:
+            return void player.manager.emit(EventNames.SegmentSkipped, player, player.queue.current, payload);
+        case PlayerEventType.ChaptersLoaded:
+            return void player.manager.emit(EventNames.ChaptersLoaded, player, player.queue.current, payload);
+        case PlayerEventType.ChapterStarted:
+            return void player.manager.emit(EventNames.ChapterStarted, player, player.queue.current, payload);
 
         //
         // Events related to the websocket.
@@ -155,17 +226,27 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
     }
 
     const { moveOptions } = this.nodeManager.manager.options.nodeOptions;
-    if (!moveOptions.move) return;
+    if (!moveOptions.move && !moveOptions.recover) return;
 
     const players: PlayerStructure[] = this.nodeManager.manager.players.filter((player): boolean => player.node.id === this.id);
     if (!players.length) return;
+
+    if (moveOptions.recover) {
+        for (const player of players) {
+            // The position is calculated from the clock, which must not run while no node plays the track.
+            player.lastPosition = player.position;
+            player.lastPositionUpdate = null;
+        }
+    }
+
+    if (!moveOptions.move) return;
 
     try {
         let targetNode: NodeStructure | null = null;
 
         if (typeof moveOptions.filterBy === "function") {
             const nodes: NodeStructure[] = this.nodeManager.nodes.filter(
-                (node): boolean => node.state === State.Connected && node.id !== this.id,
+                (node): boolean => node.state === State.Connected && !node.draining && node.id !== this.id,
             );
 
             if (!nodes.length) {
@@ -176,7 +257,9 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
             } else {
                 const filterFn = moveOptions.filterBy;
 
-                targetNode = nodes.reduce((best, current): NodeStructure => {
+                const healthy: NodeStructure[] = nodes.filter((node): boolean => !node.breaker.isOpen);
+
+                targetNode = (healthy.length ? healthy : nodes).reduce((best, current): NodeStructure => {
                     const bestScore: number = filterFn(best);
                     const currentScore: number = filterFn(current);
 
@@ -194,8 +277,7 @@ export async function onClose(this: NodeStructure, code: number, reason: Buffer 
             );
         } else {
             const results: PromiseSettledResult<void>[] = await settlePlayers(players, async (player): Promise<void> => {
-                // The bot can destroy or move a player while it waits for its turn.
-                if (!player.destroyed && player.node === this) await player.move(targetNode);
+                await moveFrom(player, this, targetNode);
             });
 
             const successful: number = results.filter((r) => r.status === "fulfilled").length;
@@ -245,9 +327,14 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
     if (Array.isArray(message)) message = Buffer.concat(message);
     else if (message instanceof ArrayBuffer) message = Buffer.from(message);
 
+    const startedAt: number = performance.now();
+    let received: LavalinkEventPayload | null = null;
+
     try {
         const payload: LavalinkEventPayload = JSON.parse(message.toString());
         if (!payload.op) return;
+
+        received = payload;
 
         this.nodeManager.manager.emit(EventNames.NodeRaw, this, payload);
 
@@ -284,7 +371,7 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                     this.sessionId = payload.sessionId;
                     this.session.resuming = payload.resumed;
 
-                    const { sessionOptions } = this.nodeManager.manager.options.nodeOptions;
+                    const { sessionOptions, moveOptions } = this.nodeManager.manager.options.nodeOptions;
 
                     if (payload.resumed) {
                         const players: LavalinkPlayer[] = await this.getPlayers();
@@ -298,7 +385,7 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                     }
 
                     const players: PlayerStructure[] = this.nodeManager.manager.players.filter((p): boolean => p.node.id === this.id);
-                    const isLibrary: boolean = sessionOptions.byLibrary;
+                    const isLibrary: boolean = sessionOptions.byLibrary || moveOptions.recover;
 
                     // `resumeFn` defaults to the built-in `resumeByLibrary`; a custom one replaces it.
                     if (!payload.resumed && isLibrary && players.length) await sessionOptions.resumeFn(this, players);
@@ -317,6 +404,12 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                         );
 
                         await this.updateSession({ resuming, timeout });
+
+                        try {
+                            await getSessionStore.call(this)?.set(this.id, payload.sessionId);
+                        } catch (error) {
+                            this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+                        }
                     }
 
                     this.nodeManager.manager.debug(
@@ -324,6 +417,8 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                         `[Socket] <- [${this.id}]: Received ready event. | Session id: ${payload.sessionId} | Resumed: ${payload.resumed}`,
                     );
                     this.nodeManager.manager.emit(EventNames.NodeReady, this, this.retryAmount, payload);
+
+                    if (moveOptions.recover) await recoverPlayers.call(this);
                 }
                 break;
 
@@ -331,13 +426,21 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
                 const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
                 if (!player) return;
 
-                await enqueue(player, (): Promise<void> => handlePlayerEvent(player, payload));
+                await enqueue(player, async (): Promise<void> => {
+                    // A node can still report events of a player that has moved to another one.
+                    if (player.node === this) await handlePlayerEvent(player, payload);
+                });
 
                 break;
             }
 
             case OpCodes.PlayerUpdate: {
                 await playerUpdate.call(this, payload);
+
+                const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
+                if (player && this.nodeManager.manager.options.playerOptions.onStall.threshold)
+                    await enqueue(player, (): Promise<void> => checkStall.call(player, payload));
+
                 break;
             }
         }
@@ -345,6 +448,15 @@ export async function onMessage(this: NodeStructure, message: Buffer | string): 
         this.nodeManager.manager.debug(DebugLevels.Node, () => `[Socket] -> [${this.id}]: Received payload: ${stringify(payload)}`);
     } catch (error) {
         this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    } finally {
+        if (received)
+            this.nodeManager.manager.metric({
+                type: MetricTypes.Message,
+                node: this.id,
+                op: received.op,
+                event: received.op === OpCodes.Event ? received.type : undefined,
+                duration: performance.now() - startedAt,
+            });
     }
 }
 

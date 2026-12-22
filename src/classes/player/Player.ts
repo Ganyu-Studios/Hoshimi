@@ -1,7 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { DebugLevels, DestroyReasons, EventNames, type NodeIdentifier, type QueryResult, type SearchOptions } from "../../types/Manager";
 import { type LyricsResult, type SourceName, State } from "../../types/Node";
 import {
-    type AnyLavalinkTrack,
     type DestroyOptions,
     type LavalinkPlayerVoice,
     type LavalinkPlayOptions,
@@ -24,14 +24,39 @@ import {
 } from "../../types/Structures";
 import type { PromiseWithResolvers } from "../../types/Utility";
 import { LoopValues } from "../../util/constants";
-import { createResolver } from "../../util/functions/utils";
+import { isTakenOver } from "../../util/events/player";
+import { createResolver, endedTracks } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { PlayerError } from "../Errors";
 import type { Hoshimi } from "../Hoshimi";
 import type { PlayerStorageAdapter } from "../storage/adapters/PlayerAdapter";
 import type { TrackResolvableStructure } from "../Track";
 import type { FilterManager } from "./filters/Manager";
+import { SponsorBlock } from "./SponsorBlock";
 import type { NullableVoiceChannelUpdate } from "./Voice";
+
+/**
+ *
+ * Send an update to the node of the player, unless the player was destroyed.
+ * @param {Player} this The player to update.
+ * @param {(node: NodeStructure) => Promise<LavalinkPlayer | null>} update The request to send.
+ * @returns {Promise<LavalinkPlayer | null>} The updated player, or null when there is none.
+ */
+async function sendUpdate(this: Player, update: (node: NodeStructure) => Promise<LavalinkPlayer | null>): Promise<LavalinkPlayer | null> {
+    // An update for a destroyed player would create it again on the node, where nothing removes it.
+    if (this.destroyed) {
+        this.manager.debug(DebugLevels.Player, `[Player] -> [Update] Skipped the update of a destroyed player for guild: ${this.guildId}`);
+        return null;
+    }
+
+    const { node } = this;
+    const player: LavalinkPlayer | null = await update(node);
+
+    // The player was destroyed or moved while the node answered, so the update created it there again.
+    if (node !== this.node || !this.manager.getPlayer(this.guildId)) await node.destroyPlayer(this.guildId);
+
+    return player;
+}
 
 /**
  * Class representing a Hoshimi player.
@@ -229,9 +254,10 @@ export class Player {
         this.volume = options.volume ?? 100;
         this.textId = options.textId;
 
-        this.node =
-            (typeof this.options.node === "string" ? this.manager.nodeManager.get(this.options.node) : this.options.node) ??
-            this.manager.nodeManager.getLeastUsed();
+        const node: NodeStructure | undefined =
+            typeof this.options.node === "string" ? this.manager.nodeManager.get(this.options.node) : this.options.node;
+
+        this.node = node && !node.draining ? node : this.manager.nodeManager.getLeastUsed(undefined, options.region);
 
         Validations.validatePlayerOptions(this.options);
 
@@ -252,6 +278,15 @@ export class Player {
         current: (skipSource): Promise<LyricsResult | null> => this.node.lyricsManager.current(this.guildId, skipSource),
         get: (track, skipSource): Promise<LyricsResult | null> => this.node.lyricsManager.get(track, skipSource),
     };
+
+    /**
+     * The segments the SponsorBlock plugin skips for the player.
+     * @type {SponsorBlock}
+     * @readonly
+     */
+    public get sponsorBlock(): SponsorBlock {
+        return new SponsorBlock(this);
+    }
 
     /**
      *
@@ -350,18 +385,29 @@ export class Player {
     public async play(options: Partial<PlayOptions> = {}): Promise<void> {
         if (typeof options !== "object") throw new PlayerError("The play options must be an object.");
 
+        const lastStop: unknown = await this.data.get("internal_lastStop");
+
         // A new playback supersedes a stop still waiting to be read, so a stop never outlives the track it
         // was meant for.
         await this.data.delete("internal_stopPlaying");
+        await this.data.delete("internal_stuck");
 
-        let track: TrackResolvableStructure | AnyLavalinkTrack | null;
+        const next: TrackResolvableStructure | null = options.track ? null : await this.queue.shift();
+        const current: TrackStructure | null = await this.queue.utils.build(options.track ?? next);
 
-        if (options.track) track = options.track;
-        else track = await this.queue.shift();
+        // Resolving the track can take a while, and a stop() made meanwhile is the newer command.
+        if (lastStop !== (await this.data.get("internal_lastStop"))) {
+            if (next) await this.queue.unshift(next);
 
-        this.queue.current = await this.queue.utils.build(track);
+            this.manager.debug(DebugLevels.Player, `[Player] -> [Play] The player was stopped before the track started: ${this.guildId}`);
+            return;
+        }
+
+        this.queue.current = current;
 
         if (!this.queue.current) throw new PlayerError("No track to play.");
+
+        endedTracks.delete(this.queue.current);
 
         this.queue.current.userData = {
             requester: this.queue.current.requester,
@@ -424,13 +470,16 @@ export class Player {
     public async stop(options: Partial<StopOptions> = {}): Promise<void> {
         const { destroy = true, clearQueue = false, leaveVoice = false } = options;
 
+        // Set before anything else, so a play() still resolving its track can tell that it was stopped.
+        await this.data.set("internal_lastStop", randomUUID());
+
         if (clearQueue) await this.queue.clear();
 
         // Set before the request: the node can report the TrackEnd while it is still answering. Also set with
         // nothing playing, since a handler still ending the previous track (the autoplay search, a save)
         // reads it before it plays anything. Whatever reads it clears it, and so does the next play().
         await this.data.set("internal_stopPlaying", true);
-        await this.node.stopPlayer(this.guildId);
+        await sendUpdate.call(this, (node): Promise<LavalinkPlayer | null> => node.stopPlayer(this.guildId));
 
         if (destroy) await this.destroy({ reason: DestroyReasons.Stop });
         if (leaveVoice) await this.voice.disconnect();
@@ -488,7 +537,7 @@ export class Player {
 
         this.manager.debug(DebugLevels.Player, `[Player] -> [Skip] Skipping to next track for guild: ${this.guildId}`);
 
-        await this.node.stopPlayer(this.guildId);
+        await sendUpdate.call(this, (node): Promise<LavalinkPlayer | null> => node.stopPlayer(this.guildId));
     }
 
     /**
@@ -540,8 +589,11 @@ export class Player {
 
         if (target.state !== State.Connected) throw new PlayerError("Target node is not connected.");
         if (target.id === this.node.id) return;
+        if (target.draining) throw new PlayerError("Target node is draining.");
 
-        await this.data.set("internal_nodeChange", true);
+        const source: NodeStructure = this.node;
+        const { sessionId } = source;
+        const move: string = randomUUID();
 
         try {
             if (this.queue.current || this.queue.size) {
@@ -559,15 +611,29 @@ export class Player {
             const voice: LavalinkPlayerVoice | null = this.voice.toNode();
             if (!voice) throw new PlayerError("Player voice connection data is incomplete.");
 
-            if (this.node.state === State.Connected) await this.node.destroyPlayer(this.guildId);
-
+            // Changed before the first await, so every command from here on reaches the new node.
             this.node = target;
+
+            await this.data.set("internal_nodeChange", move);
+
+            try {
+                if (source.state === State.Connected) await source.destroyPlayer(this.guildId);
+            } catch (error) {
+                // A node that was lost meanwhile has no player left to destroy.
+                if (source.state === State.Connected && source.sessionId === sessionId) {
+                    this.node = source;
+                    throw error;
+                }
+            }
+
+            if (this.destroyed || (await this.data.get("internal_nodeChange")) !== move) return;
 
             await this.connect();
 
-            const playerOptions: LavalinkPlayOptions = { voice, volume: this.volume };
+            const playerOptions: LavalinkPlayOptions = { voice: this.voice.toNode() ?? voice, volume: this.volume };
 
-            if (current) {
+            // A play() during the move has sent its own track, and an ended track is not played again.
+            if (current && !endedTracks.has(current) && !(await isTakenOver.call(this, current, "the move"))) {
                 // `position`, not `lastPosition`: the latter is the last value the old node reported, up
                 // to a whole update interval behind. And without `paused` the new node always resumed.
                 playerOptions.position = this.position;
@@ -587,7 +653,7 @@ export class Player {
         } finally {
             // A failed move must not leave the flag behind: the track end
             // handlers ignore the player while it is set.
-            await this.data.delete("internal_nodeChange");
+            if ((await this.data.get("internal_nodeChange")) === move) await this.data.delete("internal_nodeChange");
         }
     }
 
@@ -765,20 +831,8 @@ export class Player {
      * console.log(updatedPlayer); // the updated player data
      * ```
      */
-    public async updatePlayer(data: NonGuildUpdatePlayerInfo): Promise<LavalinkPlayer | null> {
-        // An update for a destroyed player would create it again on the node, where nothing removes it.
-        if (this.destroyed) {
-            this.manager.debug(
-                DebugLevels.Player,
-                `[Player] -> [Update] Skipped the update of a destroyed player for guild: ${this.guildId}`,
-            );
-            return null;
-        }
-
-        return this.node.updatePlayer({
-            guildId: this.guildId,
-            ...data,
-        });
+    public updatePlayer(data: NonGuildUpdatePlayerInfo): Promise<LavalinkPlayer | null> {
+        return sendUpdate.call(this, (node): Promise<LavalinkPlayer | null> => node.updatePlayer({ guildId: this.guildId, ...data }));
     }
 
     /**

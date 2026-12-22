@@ -6,6 +6,7 @@ import {
     DestroyReasons,
     EventNames,
     type HoshimiEvents,
+    type HoshimiMetric,
     type HoshimiOptions,
     type QueryResult,
     type RequiredHoshimiOptions,
@@ -24,6 +25,7 @@ import { isPlainObject, isPlayerGone, mergeDefault } from "../util/functions/uti
 import { Validations } from "../util/functions/validations";
 import { ManagerError, OptionError } from "./Errors";
 import { QueueMemoryStorage } from "./storage/QueueMemory";
+import { createSearchMemory } from "./storage/SearchMemory";
 
 /**
  * The packet type for the manager.
@@ -161,6 +163,7 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
         // Not a default value: the defaults are one object shared by every manager, so a storage instance
         // there made two managers in one process read and write each other's queues for the same guild.
         this.options.queueOptions.storage ??= new QueueMemoryStorage();
+        this.options.searchCache.storage ??= createSearchMemory(this.options.searchCache.maxSize);
 
         Validations.validateManagerOptions(this.options);
 
@@ -400,7 +403,12 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
 
                         const { autoDestroy, autoReconnect } = this.options.playerOptions.onDisconnect;
 
+                        // Only set when the client was disconnected from outside: `disconnect()` clears it first.
+                        if (player.voiceId) this.emit(EventNames.PlayerDisconnect, player, player.voiceId);
+
                         if (autoDestroy) {
+                            // Already out of the channel: destroying must not disconnect, and report it, again.
+                            player.voiceId = undefined;
                             await player.destroy({ reason: DestroyReasons.VoiceChannelLeft });
                             return;
                         }
@@ -574,6 +582,20 @@ export class Hoshimi extends TypedEmitter<HoshimiEvents> {
         this.debug(DebugLevels.Manager, `[Manager] -> [Restore] Restored the player for guild: ${guildId}`);
 
         return player;
+    }
+
+    /**
+     *
+     * Report a metric to the `onMetric` option. An error in there does not reach the player.
+     * @param {HoshimiMetric} metric The metric to report.
+     * @returns {void}
+     */
+    public metric(metric: HoshimiMetric): void {
+        try {
+            this.options.onMetric(metric);
+        } catch (error) {
+            this.debug(DebugLevels.Manager, `[Manager] -> [Metric] The onMetric option failed: ${error}`);
+        }
     }
 
     /**

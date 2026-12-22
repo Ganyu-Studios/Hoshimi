@@ -1,6 +1,6 @@
 import type { Hoshimi } from "../..";
-import { DebugLevels } from "../../types/Manager";
-import type { UserAgent } from "../../types/Node";
+import { DebugLevels, MetricTypes } from "../../types/Manager";
+import { State, type UserAgent } from "../../types/Node";
 import {
     type FetchOptions,
     HttpMethods,
@@ -31,6 +31,123 @@ function serializeBody(body: RestOptions["body"]): string | undefined {
     if (typeof body === "string") return body;
 
     return stringify(body);
+}
+
+/**
+ * The methods that change nothing more when they are repeated.
+ * @type {readonly HttpMethods[]}
+ */
+const RepeatableMethods: readonly HttpMethods[] = [HttpMethods.Get, HttpMethods.Head, HttpMethods.Delete];
+
+/**
+ * The statuses of a node, or a proxy in front of it, that may answer in a moment.
+ * @type {readonly number[]}
+ */
+const TemporaryStatuses: readonly number[] = [429, 502, 503, 504];
+
+/**
+ *
+ * Whether a failed request can succeed when it is sent again. An error without a status is a timeout or a
+ * connection problem.
+ * @param {unknown} error The error of the request.
+ * @returns {boolean} True when it can.
+ */
+function isTemporary(error: unknown): boolean {
+    return !(error instanceof RestError) || TemporaryStatuses.includes(error.status);
+}
+
+/**
+ *
+ * Send a request to the node once.
+ * @param {Rest} this The REST of the node.
+ * @param {RestOptions} options The options to make the request.
+ * @returns {Promise<T | null>} The response from the node.
+ */
+async function sendOnce<T>(this: Rest, options: RestOptions): Promise<T | null> {
+    const headers = {
+        ...options.headers,
+        "Content-Type": "application/json",
+        "User-Agent": this.userAgent,
+        Authorization: this.node.options.password,
+    };
+
+    options.method ??= HttpMethods.Get;
+    options.pathType ??= RestPathType.V4;
+
+    // normalize the path instead of normalize the whole url
+    const path: string = `${options.pathType}${options.endpoint}`.replace(/\/+/g, "/");
+    const url: URL = new URL(`${this.url}${path}`);
+
+    if (options.params) {
+        for (const [key, value] of Object.entries(options.params)) {
+            url.searchParams.append(key, value);
+        }
+    }
+
+    url.searchParams.append("trace", "true");
+
+    const abortController = new AbortController();
+    const timeout = setTimeout((): void => abortController.abort(), this.restTimeout);
+
+    const fetchOptions: FetchOptions = {
+        headers,
+        method: options.method,
+        signal: abortController.signal,
+    };
+
+    // Serialized once, here: the same string goes on the wire and into the debug line.
+    const body: string | undefined = serializeBody(options.body);
+
+    if (![HttpMethods.Get, HttpMethods.Head].includes(options.method) && body) fetchOptions.body = body;
+
+    this.node.nodeManager.manager.debug(
+        DebugLevels.Rest,
+        () =>
+            `[Rest] -> [${this.node.id} : ${options.method}]: Url: ${this.restUrl} | Endpoint: ${options.endpoint} | Params: ${url.search} | Body: ${body ?? "None"}`,
+    );
+
+    const startedAt: number = performance.now();
+    let status: number | null = null;
+    let response: Response;
+
+    try {
+        response = await fetch(url.toString(), fetchOptions);
+        status = response.status;
+    } finally {
+        clearTimeout(timeout);
+
+        this.node.nodeManager.manager.metric({
+            type: MetricTypes.Request,
+            node: this.node.id,
+            method: options.method,
+            route: options.endpoint.replace(/(\/sessions\/)[^/]+/, "$1:sessionId").replace(/(\/players\/)[^/]+/, "$1:guildId"),
+            status,
+            duration: performance.now() - startedAt,
+        });
+    }
+
+    if (!response.ok) {
+        const restError = (await response.json().catch((): null => null)) as LavalinkRestError | null;
+
+        throw new RestError(
+            restError ?? {
+                timestamp: Date.now(),
+                status: response.status,
+                error: "Unknown Error",
+                message: "Unexpected error response from Lavalink server",
+                path: options.endpoint,
+            },
+        );
+    }
+
+    if (response.status === HttpStatusCodes.NoContent) return null;
+
+    // Unversioned endpoints like `/version` answer plain text. A response without a content type is
+    // read as JSON, as every response used to be.
+    const type: string = response.headers.get("content-type") ?? "application/json";
+    if (!type.includes("json")) return response.text() as Promise<T>;
+
+    return response.json() as Promise<T>;
 }
 
 /**
@@ -137,76 +254,30 @@ export class Rest {
 
     /**
      *
-     * Make a request to the node.
+     * Make a request to the node. Reads and deletions are repeated as `restOptions.retry` says.
      * @param {RestOptions} options The options to make the request.
      * @returns {Promise<T | null>} The response from the node.
      */
     public async request<T>(options: RestOptions): Promise<T | null> {
-        const headers = {
-            ...options.headers,
-            "Content-Type": "application/json",
-            "User-Agent": this.userAgent,
-            Authorization: this.node.options.password,
-        };
+        const { maxAmount, delay } = this.node.nodeManager.manager.options.restOptions.retry;
+        const isRepeatable: boolean = RepeatableMethods.includes(options.method ?? HttpMethods.Get);
 
-        options.method ??= HttpMethods.Get;
-        options.pathType ??= RestPathType.V4;
+        for (let attempt: number = 0; ; attempt++) {
+            try {
+                const response: T | null = await sendOnce.call<Rest, [RestOptions], Promise<T | null>>(this, options);
+                this.node.breaker.succeed();
 
-        // normalize the path instead of normalize the whole url
-        const path: string = `${options.pathType}${options.endpoint}`.replace(/\/+/g, "/");
-        const url: URL = new URL(`${this.url}${path}`);
+                return response;
+            } catch (error) {
+                if (!(error instanceof RestError) || error.status >= 500) this.node.breaker.fail();
+                if (!isRepeatable || attempt >= maxAmount || !isTemporary(error)) throw error;
 
-        if (options.params) {
-            for (const [key, value] of Object.entries(options.params)) {
-                url.searchParams.append(key, value);
+                const target: number = Math.min(delay * 2 ** attempt, 10000);
+                await new Promise((resolve): unknown => setTimeout(resolve, target / 2 + Math.random() * (target / 2)));
+
+                if (this.node.state === State.Destroyed) throw error;
             }
         }
-
-        url.searchParams.append("trace", "true");
-
-        const abortController = new AbortController();
-        const timeout = setTimeout((): void => abortController.abort(), this.restTimeout);
-
-        const fetchOptions: FetchOptions = {
-            headers,
-            method: options.method,
-            signal: abortController.signal,
-        };
-
-        // Serialized once, here: the same string goes on the wire and into the debug line.
-        const body: string | undefined = serializeBody(options.body);
-
-        if (![HttpMethods.Get, HttpMethods.Head].includes(options.method) && body) fetchOptions.body = body;
-
-        this.node.nodeManager.manager.debug(
-            DebugLevels.Rest,
-            () =>
-                `[Rest] -> [${this.node.id} : ${options.method}]: Url: ${this.restUrl} | Endpoint: ${options.endpoint} | Params: ${url.search} | Body: ${body ?? "None"}`,
-        );
-
-        const response = await fetch(url.toString(), fetchOptions).finally((): void => clearTimeout(timeout));
-        if (!response.ok) {
-            const restError = (await response.json().catch((): null => null)) as LavalinkRestError | null;
-
-            throw new RestError(
-                restError ?? {
-                    timestamp: Date.now(),
-                    status: response.status,
-                    error: "Unknown Error",
-                    message: "Unexpected error response from Lavalink server",
-                    path: options.endpoint,
-                },
-            );
-        }
-
-        if (response.status === HttpStatusCodes.NoContent) return null;
-
-        // Unversioned endpoints like `/version` answer plain text. A response without a content type is
-        // read as JSON, as every response used to be.
-        const type: string = response.headers.get("content-type") ?? "application/json";
-        if (!type.includes("json")) return response.text() as Promise<T>;
-
-        return response.json() as Promise<T>;
     }
 
     /**

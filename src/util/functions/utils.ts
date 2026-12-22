@@ -1,11 +1,22 @@
 import { MergeError } from "../../classes/Errors";
 import type { TrackRequester } from "../../classes/Track";
 import { DebugLevels, type DeepRequired, type RestOrArray } from "../../types/Manager";
-import { State } from "../../types/Node";
+import { type SessionStore, State } from "../../types/Node";
 import type { PlayerScope } from "../../types/Player";
 import type { UpdatePlayerInfo } from "../../types/Rest";
-import type { NodeStructure, PlayerStructure } from "../../types/Structures";
+import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
 import type { PromiseWithResolvers } from "../../types/Utility";
+
+/**
+ *
+ * Get the store for the session id of a node, only while the session is resumable.
+ * @param {NodeStructure} this The node to get the store of.
+ * @returns {SessionStore | undefined} The store, if there is one to use.
+ */
+export function getSessionStore(this: NodeStructure): SessionStore | undefined {
+    const { resumable, store } = this.nodeManager.manager.options.nodeOptions.sessionOptions;
+    return resumable ? store : undefined;
+}
 
 /**
  *
@@ -59,6 +70,12 @@ export function updatePlayerState(node: NodeStructure, data: Partial<UpdatePlaye
         }
     }
 }
+
+/**
+ * The tracks that ended on their node and have not been played again.
+ * @type {WeakSet<TrackStructure>}
+ */
+export const endedTracks: WeakSet<TrackStructure> = new WeakSet();
 
 /**
  *
@@ -397,6 +414,28 @@ export function createResolver<T>() {
     });
 
     return resolver;
+}
+
+/**
+ *
+ * Record that something happened now, and check whether it happened too often.
+ * @param {number[]} times When it happened before, oldest first. Updated in place, and emptied at the limit.
+ * @param {number} maxAmount The amount that reaches the limit. With 0 there is no limit.
+ * @param {number} threshold How long each time counts, in milliseconds.
+ * @returns {boolean} True when the limit was reached.
+ */
+export function reachesLimit(times: number[], maxAmount: number, threshold: number): boolean {
+    if (!maxAmount) return false;
+
+    const now: number = Date.now();
+    times.push(now);
+
+    while (now - times[0]! > threshold) times.shift();
+    if (times.length < maxAmount) return false;
+
+    times.length = 0;
+
+    return true;
 }
 
 /**
