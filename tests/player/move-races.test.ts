@@ -208,4 +208,35 @@ describe("move() together with other events and commands", () => {
 
         expect(context.server.starts.map((start) => start.encoded)).toEqual(["enc-A", "enc-Z"]);
     });
+
+    it("keeps a stuck track when its node is lost while the track is being stopped", async () => {
+        const player = await start(2, { nodeOptions: { moveOptions: { move: true } } });
+        const [first] = context.servers;
+        first!.intercept = async (request) => {
+            if (request.body?.track?.encoded !== null) return undefined;
+
+            first!.drop({ refuse: true });
+            await until(() => player.node.id === "node-2");
+            return 404;
+        };
+        first!.event("g", PlayerEventType.TrackStuck, { track: first!.players.get("g")!.track, thresholdMs: 1 });
+        await until(() => remote(1)?.track);
+        await settle();
+
+        expect(remote(1)?.track?.encoded).toBe("enc-A");
+        expect(player.queue.current?.info.title).toBe("A");
+    });
+
+    it("does not resume a track that a command already started on the new session", async () => {
+        const player = await start(1);
+
+        // The track ends right before the resume could play it, when the client cannot know that yet.
+        context.server.intercept = (request) => {
+            if (request.body?.track?.encoded === "enc-A") context.server.end("g");
+            return undefined;
+        };
+        await resumeByLibrary(player.node, [player]);
+
+        expect(context.server.starts.filter((track) => track.encoded === "enc-A")).toHaveLength(1);
+    });
 });

@@ -1,4 +1,5 @@
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
+import { State } from "../../types/Node";
 import {
     type LavalinkPlayerVoice,
     LoopMode,
@@ -16,6 +17,7 @@ import {
     type TrackStuckEvent,
     type WebSocketClosedEvent,
 } from "../../types/Player";
+import type { LavalinkPlayer } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
 import { endedTracks, isPlayerGone, settlePlayers } from "../functions/utils";
 
@@ -316,12 +318,18 @@ export async function trackStuck(this: PlayerStructure, payload: TrackStuckEvent
     // the stuck track is stopped, never the one that replaced it.
     if (this.queue.current?.encoded !== payload.track.encoded) return;
 
+    const { node } = this;
+    const { sessionId } = node;
+
     try {
-        await this.node.updatePlayer({
+        await node.updatePlayer({
             guildId: this.guildId,
             playerOptions: { track: { encoded: null } },
         });
     } catch {
+        // The node was lost meanwhile: the move or the resume that follows continues the track.
+        if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) return;
+
         return queueEnd.call(this, this.queue.current, payload);
     }
 }
@@ -490,7 +498,7 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
                 return;
             }
 
-            await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
+            const remote: LavalinkPlayer | null = await player.updatePlayer({ playerOptions: { voice, volume: player.volume } });
             await player.connect();
 
             const isResumable: boolean = !!track && !(await isTakenOver.call(player, track, "the resume"));
@@ -498,7 +506,8 @@ export async function resumeByLibrary(node: NodeStructure, players: PlayerStruct
             // A move() during the requests above plays the track on the new node itself.
             if (player.node !== node || (await player.data.get("internal_nodeChange"))) return;
 
-            if (track && isResumable)
+            // A command that reached the new session first has already started a track there.
+            if (track && isResumable && !remote?.track)
                 await player.play({
                     track,
                     // A play() that reached the new session first is left alone.
