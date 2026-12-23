@@ -1,4 +1,4 @@
-import { PlayerError } from "../../classes/Errors";
+import { PlayerError, ResolveError } from "../../classes/Errors";
 import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import { State } from "../../types/Node";
@@ -8,6 +8,7 @@ import {
     type PlayerJSON,
     PlayerScope,
     type PlayerUpdate,
+    type PlayOptions,
     type TrackEndEvent,
     TrackEndReason,
     type TrackExceptionEvent,
@@ -16,7 +17,7 @@ import {
     type WebSocketClosedEvent,
 } from "../../types/Player";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { endedTracks, isPlayerGone } from "../functions/player";
+import { endedTracks, getPlayAttempt, isPlayerGone } from "../functions/player";
 import { TrackResolution } from "../functions/track";
 import { reachesLimit } from "../functions/utils";
 
@@ -55,7 +56,12 @@ function hasFailedTooOften(this: PlayerStructure): boolean {
 async function addToHistory(this: PlayerStructure, track: TrackStructure | null): Promise<void> {
     if (!track) return;
 
-    if (this.queue.history.some((x): boolean => x.info.identifier === track.info.identifier && x.info.title === track.info.title)) return;
+    const index: number = this.queue.history.findIndex(
+        ({ info }): boolean => info.identifier === track.info.identifier && info.title === track.info.title,
+    );
+    if (index === 0) return;
+    // One that played again is the newest one again.
+    if (index > 0) this.queue.history.splice(index, 1);
 
     this.queue.history.unshift(track);
     if (this.queue.history.length > this.manager.options.queueOptions.maxHistory!)
@@ -129,17 +135,97 @@ export async function isTakenOver(this: PlayerStructure, expected: TrackStructur
 }
 
 /**
+ * How many times in a row the node can fail to play a track before the player stops. It keeps a node that
+ * answers nothing from emptying the queue.
+ * @type {number}
+ */
+const MaxNodeFailures: number = 3;
+
+/**
+ *
+ * Play the next track of the queue, passing over the ones that cannot be played.
+ * @param {PlayerStructure} this The player whose track ended.
+ * @param {Partial<PlayOptions>} [options={}] The options to play it with.
+ * @returns {Promise<boolean>} False when the queue ran out and nothing plays.
+ * @throws {Error} If the node was lost, the player was destroyed or given another track, or only the save failed.
+ */
+async function playNext(this: PlayerStructure, options: Partial<PlayOptions> = {}): Promise<boolean> {
+    // A move may have just started the ended track again, which the next track has to replace.
+    let noReplace: boolean = !(await this.data.get("internal_nodeChange"));
+    let nodeFailures: number = 0;
+
+    while (this.queue.size) {
+        const { node } = this;
+        const { sessionId } = node;
+        const next: TrackResolvableStructure = this.queue.tracks[0]!;
+        const count: number = getPlayAttempt(this).count + 1;
+
+        const isReplaced = (): boolean => getPlayAttempt(this).count > count;
+
+        // Whatever is still current is over: it ended, or it could not be played.
+        if (this.queue.current) endedTracks.add(this.queue.current);
+
+        try {
+            await this.play({ ...options, noReplace });
+            return true;
+        } catch (error) {
+            // With the track accepted, it plays: only saving the queue failed.
+            if (this.destroyed || isReplaced() || getPlayAttempt(this).isAccepted) throw error;
+
+            // The move or the resume that follows continues the current track, but knows nothing of one that
+            // was still being resolved.
+            if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) {
+                if (!this.queue.current || endedTracks.has(this.queue.current)) await this.queue.unshift(next);
+                throw error;
+            }
+
+            this.manager.emit(EventNames.PlayerError, this, error);
+            this.manager.debug(
+                DebugLevels.Player,
+                `[Player] -> [Next] The track: ${next.info.title} could not be played for guild: ${this.guildId}`,
+            );
+
+            if (!(error instanceof ResolveError)) nodeFailures++;
+        }
+
+        if ((await isTakenOver.call(this, this.queue.current, "the next track")) || isReplaced()) return true;
+
+        const isLimited: boolean = hasFailedTooOften.call(this);
+        if (isLimited && this.manager.options.playerOptions.onError.limit.destroy) {
+            await this.destroy({ reason: DestroyReasons.TrackError });
+            return true;
+        }
+
+        if (isLimited || nodeFailures >= MaxNodeFailures) {
+            this.playing = false;
+            this.paused = false;
+            this.queue.current = null;
+
+            await this.queue.utils.save();
+            return true;
+        }
+
+        // The node may have started the failed track without answering.
+        noReplace = false;
+    }
+
+    return false;
+}
+
+/**
  *
  * The queue end event.
  * @param {PlayerStructure} this The player that emitted the event.
  * @param {TrackStructure | null} track The track that ended.
  * @param {TrackEndEvent | TrackStuckEvent | TrackExceptionEvent} payload The payload of the event.
+ * @param {boolean} [isReported=false] Whether the end of the track was already emitted.
  * @returns {Promise<void>} Let's start a new queue!
  */
 async function queueEnd(
     this: PlayerStructure,
     track: TrackStructure | null,
     payload: TrackEndEvent | TrackStuckEvent | TrackExceptionEvent,
+    isReported: boolean = false,
 ): Promise<void> {
     if (await isTakenOver.call(this, track, "the queue end")) return;
 
@@ -165,9 +251,13 @@ async function queueEnd(
     this.manager.debug(DebugLevels.Player, `[Queue] -> [Autoplay] Autoplay enabled: ${isAutoplayEnabled} | Guild: ${this.guildId}`);
 
     if (isAutoplayEnabled && typeof this.manager.options.queueOptions.autoplayFn === "function") {
-        await this.manager.options.queueOptions.autoplayFn(this, track);
+        try {
+            await this.manager.options.queueOptions.autoplayFn(this, track);
 
-        this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Autoplay function executed.");
+            this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Autoplay function executed.");
+        } catch (error) {
+            this.manager.emit(EventNames.PlayerError, this, error);
+        }
 
         // Autoplay seeds the queue; play() shifts the first track into current and plays it. Running
         // onEnd here first would shift one track in, and play()'s own shift would then skip past it —
@@ -178,11 +268,15 @@ async function queueEnd(
             // queued after it. After a stop or a destroy(), nothing plays.
             if (await isTakenOver.call(this, null, "the autoplay")) return;
 
-            if (payload.type === PlayerEventType.TrackEnd) this.manager.emit(EventNames.TrackEnd, this, track, payload);
+            if (payload.type === PlayerEventType.TrackEnd && !isReported) this.manager.emit(EventNames.TrackEnd, this, track, payload);
 
             this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Track(s) queued from autoplay function.");
 
-            return this.play({ noReplace: true, paused: false });
+            if (await playNext.call(this, { paused: false })) return;
+
+            this.playing = false;
+            this.paused = false;
+            this.queue.current = null;
         }
     }
 
@@ -319,35 +413,18 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
 
     if (!this.queue.size && !repeat && this.loop !== LoopMode.Queue) return queueEnd.call(this, current, payload);
 
-    const reasons: TrackEndReason[] = [TrackEndReason.LoadFailed, TrackEndReason.Cleanup];
-    if (reasons.includes(payload.reason)) {
-        await onEnd.call(this, repeat);
-
-        if (!this.queue.current) return queueEnd.call(this, current, payload);
-
-        this.manager.emit(EventNames.TrackEnd, this, current, payload);
-        this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
-
-        if (await isTakenOver.call(this, current, "the next track")) return;
-
-        // A move may have just started the ended track again, which the next track has to replace.
-        await this.play({ noReplace: !(await this.data.get("internal_nodeChange")) });
-
-        return;
-    }
-
-    if (!this.queue.current) return queueEnd.call(this, current, payload);
-
     await onEnd.call(this, repeat);
 
     this.manager.emit(EventNames.TrackEnd, this, current, payload);
-    this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
+    this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${current.info.title} has ended.`);
 
     if (await isTakenOver.call(this, current, "the next track")) return;
+    if (await playNext.call(this)) return;
 
-    await this.play({ noReplace: !(await this.data.get("internal_nodeChange")) });
+    // Nothing left could be played, so the last track that did is the one that ends the queue.
+    this.queue.current = current;
 
-    return;
+    return queueEnd.call(this, current, payload, true);
 }
 
 /**

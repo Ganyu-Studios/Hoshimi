@@ -151,8 +151,8 @@ Everything here is off unless you turn it on.
 
 ### Failure limit
 
-Stops a player when too many of its tracks error or get stuck in a short time. The queue is kept for a
-later `play()`, or the player is destroyed with `destroy: true`:
+Stops a player when too many of its tracks error, get stuck or cannot be played in a short time. The queue
+is kept for a later `play()`, or the player is destroyed with `destroy: true`:
 
 ```typescript
 new Hoshimi({

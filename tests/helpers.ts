@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import { Hoshimi } from "../src/classes/Hoshimi";
+import { UnresolvedTrack } from "../src/classes/Track";
 import type { EventNames, HoshimiOptions } from "../src/types/Manager";
 import type { NodeOptions } from "../src/types/Node";
 import { OpCodes, SourceNames, State } from "../src/types/Node";
@@ -88,6 +89,9 @@ export function createMockTrackData(overrides?: Record<string, unknown>) {
 /** A track with one name for its id, its title and its encoded data. */
 export const track = (id: string, info: object = {}): TrackStructure =>
     Structures.Track(createMockTrackData({ encoded: `enc-${id}`, info: { identifier: id, title: id, ...info } }), {});
+
+/** A track that is searched by its title when it plays. */
+export const unresolved = (title: string): UnresolvedTrack => new UnresolvedTrack({ info: { title } } as never, { id: "user" } as never);
 
 /** The titles of the queued tracks of a player, or of any other list of tracks. */
 export const titles = (of: PlayerStructure | PlayerStructure["queue"]["tracks"]): string[] =>

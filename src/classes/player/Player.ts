@@ -25,7 +25,7 @@ import {
 import type { PromiseWithResolvers } from "../../types/Utility";
 import { LoopValues } from "../../util/constants";
 import { isTakenOver } from "../../util/events/player";
-import { endedTracks } from "../../util/functions/player";
+import { endedTracks, type PlayAttempt, startPlayAttempt } from "../../util/functions/player";
 import { createResolver } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { PlayerError, RestError } from "../Errors";
@@ -433,6 +433,8 @@ export class Player {
     public async play(options: Partial<PlayOptions> = {}): Promise<void> {
         if (typeof options !== "object") throw new PlayerError("The play options must be an object.");
 
+        const attempt: PlayAttempt = startPlayAttempt(this);
+
         const lastStop: unknown = await this.data.get("internal_lastStop");
 
         // A new playback supersedes a stop still waiting to be read, so a stop never outlives the track it
@@ -445,7 +447,11 @@ export class Player {
 
         // Resolving the track can take a while, and a stop() made meanwhile is the newer command.
         if (lastStop !== (await this.data.get("internal_lastStop"))) {
+            // The end of this one was already handled, so nothing else would clear it.
+            if (this.queue.current && endedTracks.has(this.queue.current)) this.queue.current = null;
+
             if (next) await this.queue.unshift(next);
+            else await this.queue.utils.save();
 
             this.manager.debug(DebugLevels.Player, `[Player] -> [Play] The player was stopped before the track started: ${this.guildId}`);
             return;
@@ -486,6 +492,8 @@ export class Player {
                 },
             },
         });
+
+        attempt.isAccepted = true;
 
         // The node ignores the request when it already has a track, and stays paused if it was.
         if (noReplace && remote?.paused) {

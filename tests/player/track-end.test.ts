@@ -21,6 +21,17 @@ describe("the end of a track", () => {
         expect(ended).toHaveBeenCalledExactlyOnceWith(player, A, expect.anything());
     });
 
+    it("puts a repeated one first in the history again", async () => {
+        const { player, A, B, end } = setupPlayer();
+        await player.queue.add([A, track("C")]);
+        await end(A);
+        await end(B);
+        await end(A);
+
+        expect(titles(player.queue.history)).toEqual(["A", "B"]);
+        expect(await player.queue.previous()).toBe(A);
+    });
+
     it("ends the queue after the last one, before it waits for the storage", async () => {
         const { player, A, listen, end } = setupPlayer();
         player.queue.tracks = [];
@@ -171,6 +182,16 @@ describe("the autoplay", () => {
         expect(player.queue.current?.info.title).toBe(current);
         expect(titles(player)).toEqual(queued);
         expect(queueEnd).toHaveBeenCalledTimes(current ? 0 : 1);
+    });
+
+    it("ends the queue when it fails", async () => {
+        const error = new Error("search failed");
+        const { player, end, listen, queueEnd } = setup(() => Promise.reject(error));
+        const reported = listen(EventNames.PlayerError);
+        await end();
+
+        expect(reported).toHaveBeenCalledExactlyOnceWith(player, error);
+        expect(queueEnd).toHaveBeenCalledOnce();
     });
 
     it("does not run when it is off", async () => {

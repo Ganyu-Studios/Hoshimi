@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DestroyReasons, EventNames, type HoshimiOptions } from "../../src/types/Manager";
 import { LoopMode, PlayerEventType, TrackEndReason } from "../../src/types/Player";
 import { setupPlayer } from "../helpers";
-import { connect, next, titles, until } from "../mock/harness";
+import { connect, next, titles, track, unresolved, until } from "../mock/harness";
 
 type ErrorOptions = NonNullable<NonNullable<HoshimiOptions["playerOptions"]>["onError"]>;
 
@@ -81,6 +81,194 @@ describe("a stuck track", () => {
 
         expect(player.queue.current).toBe(B);
         expect(node.updatePlayer).not.toHaveBeenCalled();
+    });
+});
+
+describe("a next track that cannot be played", () => {
+    let context: Awaited<ReturnType<typeof connect>>;
+
+    afterEach(() => context.close());
+
+    const playing = (title: string) => until(() => context.server.players.get("g")?.track?.encoded === `enc-${title}`);
+
+    /** Plays A with these queued. A search finds nothing, and the node refuses the tracks whose name starts with "bad". */
+    const start = async (queued: string[], options: Partial<HoshimiOptions> = {}) => {
+        context = await connect(1, options);
+        const { manager, server } = context;
+        const player = await context.createPlayer("g", ["A"]);
+        await playing("A");
+        await player.queue.add(queued.map((id) => (id.startsWith("lost") ? unresolved(id) : track(id))));
+
+        server.respond = ({ path }) => (path.includes("loadtracks") ? { status: 200, body: { loadType: "empty", data: {} } } : undefined);
+        server.intercept = ({ body }) => (String(body?.track?.encoded).startsWith("enc-bad") ? 500 : undefined);
+
+        const events: string[] = [];
+        for (const event of [EventNames.TrackEnd, EventNames.PlayerError, EventNames.QueueEnd] as const)
+            manager.on(event, () => events.push(event));
+
+        return { player, events, server };
+    };
+
+    it.each([
+        ["is not found", ["lost", "C"]],
+        ["is refused by the node", ["bad", "C"]],
+        ["and the one after it fail", ["lost", "bad", "C"]],
+    ])("is reported and passed over when it %s", async (_, queued) => {
+        const { player, events, server } = await start(queued);
+        server.end("g");
+        await playing("C");
+        await until(() => player.playing);
+
+        expect(player.queue.current?.info.title).toBe("C");
+        expect(titles(player.queue.history)).toEqual(["A"]);
+        expect(events).toEqual(["trackEnd", ...queued.slice(1).map(() => "playerError")]);
+        expect(context.errors).toEqual([]);
+    });
+
+    it.each(["lost", "bad"])("ends the queue when it is the last one (%s)", async (last) => {
+        const { player, events, server } = await start([last]);
+        server.end("g");
+        await until(() => events.includes("queueEnd"));
+
+        expect(events).toEqual(["trackEnd", "playerError", "queueEnd"]);
+        expect(player.queue.current).toBeNull();
+        expect(player.playing).toBe(false);
+        expect(titles(player.queue.history)).toEqual(["A"]);
+    });
+
+    it("still lets the autoplay go on from the last track that played", async () => {
+        const autoplayFn = vi.fn(async (player) => void (await player.queue.add(track("R"))));
+        const { player, events, server } = await start(["lost"], { queueOptions: { autoPlay: true, autoplayFn } });
+        const { current } = player.queue;
+        server.end("g");
+        await playing("R");
+
+        expect(autoplayFn).toHaveBeenCalledExactlyOnceWith(player, current);
+        expect(events).toEqual(["trackEnd", "playerError"]);
+    });
+
+    it("ends the queue when what the autoplay found cannot be played, without asking again", async () => {
+        const autoplayFn = vi.fn(async (player) => void (await player.queue.add(unresolved("lost"))));
+        const { player, events, server } = await start([], { queueOptions: { autoPlay: true, autoplayFn } });
+        server.end("g");
+        await until(() => events.includes("queueEnd"));
+
+        expect(autoplayFn).toHaveBeenCalledOnce();
+        expect(events).toEqual(["trackEnd", "playerError", "queueEnd"]);
+        expect(player.queue.current).toBeNull();
+    });
+
+    it.each([
+        ["the limit is reached", ["lost1", "lost2", "C", "D"], { maxAmount: 2 }, ["C", "D"]],
+        ["the node keeps failing", ["bad1", "bad2", "bad3", "C", "D"], {}, ["C", "D"]],
+    ])("stops and keeps the queue when %s", async (_, queued, limit, left) => {
+        const { player, events, server } = await start(queued, { playerOptions: { onError: { limit } } });
+        server.end("g");
+        await until(() => !player.queue.current);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(titles(player)).toEqual(left);
+        expect(player.playing).toBe(false);
+        expect(events).not.toContain("queueEnd");
+
+        await player.skip();
+        await playing("C");
+    });
+
+    it("destroys the player at the limit when destroy is set", async () => {
+        const { player, server } = await start(["lost", "C"], { playerOptions: { onError: { limit: { maxAmount: 1, destroy: true } } } });
+        const destroyed = next(context.manager, EventNames.PlayerDestroy);
+        server.end("g");
+
+        expect(await destroyed).toEqual([player, DestroyReasons.TrackError]);
+        expect(server.starts).toHaveLength(1);
+    });
+
+    it("is replaced by the one after it when the node started it without answering", async () => {
+        const { player, server } = await start(["B", "C"]);
+        const { node } = player;
+        const updatePlayer = node.updatePlayer.bind(node);
+        vi.spyOn(node, "updatePlayer").mockImplementationOnce(async (data) => {
+            await updatePlayer(data);
+            throw new Error("timeout");
+        });
+        server.end("g");
+        await playing("C");
+
+        expect(player.queue.current?.info.title).toBe("C");
+    });
+
+    it("keeps a track played from the event", async () => {
+        const { player, server } = await start(["lost", "C"]);
+        context.manager.once(EventNames.PlayerError, () => void player.play({ track: track("Z") }));
+        server.end("g");
+        await playing("Z");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(player.queue.current?.info.title).toBe("Z");
+        expect(titles(player)).toEqual(["C"]);
+    });
+
+    it("plays nothing after a stop() while it is searched", async () => {
+        const { player, events, server } = await start(["lost", "C"]);
+        server.intercept = async ({ path }) => {
+            if (path.includes("loadtracks")) await player.stop({ destroy: false });
+            return undefined;
+        };
+        server.end("g");
+        await until(() => !player.queue.current);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(server.starts).toHaveLength(1);
+        expect(titles(player)).toEqual(["C"]);
+        expect(events).not.toContain("queueEnd");
+    });
+
+    it("is not passed over when it plays and only saving the queue fails", async () => {
+        const { player, server } = await start(["B", "C"]);
+        const { storage } = player.queue.utils;
+        const set = storage.set.bind(storage);
+        vi.spyOn(storage, "set").mockImplementation((key, value) => {
+            if (player.queue.current?.info.title === "B" && context.errors.length === 0) throw new Error("storage down");
+            return set(key, value);
+        });
+        server.end("g");
+        await until(() => context.errors.length);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+
+        expect(server.starts.map(({ encoded }) => encoded)).toEqual(["enc-A", "enc-B"]);
+        expect(player.queue.current?.info.title).toBe("B");
+        expect(titles(player)).toEqual(["C"]);
+    });
+
+    it("is not queued twice when the node is lost while it repeats", async () => {
+        const { player, server } = await start(["B"]);
+        player.setLoop(LoopMode.Track);
+        server.intercept = async ({ body }) => {
+            if (body?.track?.encoded !== "enc-A") return undefined;
+            server.drop({ refuse: true });
+            await until(() => !player.node.sessionId);
+            return 500;
+        };
+        server.end("g");
+        await until(() => context.errors.length);
+
+        expect(player.queue.current?.info.title).toBe("A");
+        expect(titles(player)).toEqual(["B"]);
+    });
+
+    it("goes back to the queue when the node is lost while it is searched", async () => {
+        const { player, server } = await start(["lost", "C"]);
+        server.intercept = async ({ path }) => {
+            if (!path.includes("loadtracks")) return undefined;
+            server.drop({ refuse: true });
+            await until(() => !player.node.sessionId);
+            return 500;
+        };
+        server.end("g");
+        await until(() => context.errors.length);
+
+        expect(titles(player)).toEqual(["lost", "C"]);
     });
 });
 

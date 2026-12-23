@@ -3,7 +3,7 @@ import { PlayerError } from "../../src/classes/Errors";
 import { EventNames } from "../../src/types/Manager";
 import { State } from "../../src/types/Node";
 import { LoopMode, TrackEndReason } from "../../src/types/Player";
-import { setupPlayer, titles, track } from "../helpers";
+import { setupPlayer, titles, track, unresolved } from "../helpers";
 
 const { Finished, Stopped } = TrackEndReason;
 
@@ -57,6 +57,23 @@ describe("stop({ destroy: false })", () => {
 
         expect(player.queue.current).toBe(B);
         expect(await player.data.get("internal_stopPlaying")).toBeUndefined();
+    });
+
+    it("leaves nothing current when the next track was being searched, so skip() plays it", async () => {
+        const { player, A, end } = setupPlayer();
+        const next = unresolved("N");
+        player.queue.tracks = [next];
+        const resolve = vi.spyOn(next, "resolve").mockImplementation(async () => {
+            await player.stop({ destroy: false });
+            return track("N");
+        });
+        await end(A);
+        expect(player.queue.current).toBeNull();
+        expect(titles(player)).toEqual(["N"]);
+
+        resolve.mockResolvedValue(track("N"));
+        await player.skip();
+        expect(player.queue.current?.info.title).toBe("N");
     });
 
     // Otherwise the end of a later track is taken for this stop, and the queue does not go on.

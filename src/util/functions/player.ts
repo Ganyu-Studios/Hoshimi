@@ -48,6 +48,51 @@ export function updatePlayerState(node: NodeStructure, data: Partial<UpdatePlaye
 export const endedTracks: WeakSet<TrackStructure> = new WeakSet();
 
 /**
+ * A call to `play()`.
+ */
+export interface PlayAttempt {
+    /**
+     * How many calls the player got, this one included. Tells a `play()` of the bot from the one of a handler.
+     * @type {number}
+     */
+    count: number;
+    /**
+     * Whether the node took the track.
+     * @type {boolean}
+     */
+    isAccepted: boolean;
+}
+
+/**
+ * The last call to `play()` of each player.
+ * @type {WeakMap<PlayerStructure, PlayAttempt>}
+ */
+const playAttempts: WeakMap<PlayerStructure, PlayAttempt> = new WeakMap();
+
+/**
+ *
+ * Get the last call to `play()` of a player.
+ * @param {PlayerStructure} player The player.
+ * @returns {PlayAttempt} The last call.
+ */
+export function getPlayAttempt(player: PlayerStructure): PlayAttempt {
+    return playAttempts.get(player) ?? { count: 0, isAccepted: false };
+}
+
+/**
+ *
+ * Record a new call to `play()` of a player.
+ * @param {PlayerStructure} player The player.
+ * @returns {PlayAttempt} The new call.
+ */
+export function startPlayAttempt(player: PlayerStructure): PlayAttempt {
+    const attempt: PlayAttempt = { count: getPlayAttempt(player).count + 1, isAccepted: false };
+    playAttempts.set(player, attempt);
+
+    return attempt;
+}
+
+/**
  *
  * Whether a payload dispatched to this player should be dropped because the player is gone, or on
  * its way out.

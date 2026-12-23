@@ -1,17 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { UnresolvedTrack } from "../../src/classes/Track";
 import { EventNames } from "../../src/types/Manager";
 import { OpCodes } from "../../src/types/Node";
 import { LoopMode } from "../../src/types/Player";
 import type { PlayerStructure } from "../../src/types/Structures";
 import { TrackResolution } from "../../src/util/functions/track";
-import { connect, next, track, until } from "../mock/harness";
+import { connect, next, track, unresolved, until } from "../mock/harness";
 
 let context: Awaited<ReturnType<typeof connect>>;
 
 afterEach(() => context.close());
-
-const unresolved = (title: string) => new UnresolvedTrack({ info: { title } } as never, { id: "user" } as never);
 
 const start = async (resolveAhead: number | undefined, title = "B"): Promise<PlayerStructure> => {
     context = await connect(1, { queueOptions: { resolveAhead } });

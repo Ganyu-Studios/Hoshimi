@@ -254,7 +254,7 @@ export interface ErrorPlayerActions {
  */
 export interface ErrorLimitOptions {
     /**
-     * The amount of errored and stuck tracks that stops the player. Set to 0 to disable.
+     * The amount of errored, stuck and unplayable tracks that stops the player. Set to 0 to disable.
      * @type {number | undefined}
      * @default 0
      */

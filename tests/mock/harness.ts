@@ -1,10 +1,10 @@
 import { Hoshimi } from "../../src/classes/Hoshimi";
 import { EventNames, type HoshimiEvents, type HoshimiOptions } from "../../src/types/Manager";
 import type { PlayerStructure } from "../../src/types/Structures";
-import { titles, track } from "../helpers";
+import { titles, track, unresolved } from "../helpers";
 import { startMockLavalink } from "./server";
 
-export { titles, track };
+export { titles, track, unresolved };
 
 /** Wait until a condition holds, checking after each turn of the event loop. */
 export async function until(condition: () => unknown, timeout = 5_000): Promise<void> {
