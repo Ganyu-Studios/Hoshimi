@@ -75,7 +75,8 @@ it(`survives commands, track events and node drops in a random order (STRESS_SEE
 
         if (action < 2) {
             const target = servers[random(servers.length)]!;
-            target.drop({ refuse: true });
+            // Requests can fail before the client sees the socket close.
+            target.drop({ refuse: true, lag: step % 2 ? 8 : 0 });
             setTimeout(() => target.accept(), random(30));
         } else if (!player) {
             run(create(guildId));

@@ -184,7 +184,7 @@ describe("a next track that cannot be played", () => {
         expect(server.starts).toHaveLength(1);
     });
 
-    it("is replaced by the one after it when the node started it without answering", async () => {
+    it("is kept when the node started it without answering", async () => {
         const { player, server } = await start(["B", "C"]);
         const { node } = player;
         const updatePlayer = node.updatePlayer.bind(node);
@@ -193,9 +193,55 @@ describe("a next track that cannot be played", () => {
             throw new Error("timeout");
         });
         server.end("g");
-        await playing("C");
+        await until(() => vi.mocked(node.updatePlayer).mock.calls.length === 2);
+        await until(() => player.playing);
 
-        expect(player.queue.current?.info.title).toBe("C");
+        expect(player.queue.current?.info.title).toBe("B");
+        expect(server.starts).toHaveLength(2);
+        expect(titles(player)).toEqual(["C"]);
+    });
+
+    it.each(["B", "lost"])("is sent again when the node did not answer (%s)", async (title) => {
+        const { player, events, server } = await start([title, "C"]);
+        server.respond = null;
+        const { rest } = player.node;
+        vi.spyOn(rest, "request").mockRejectedValueOnce(new TypeError("fetch failed"));
+        server.end("g");
+        await until(() => server.starts.length === 2);
+
+        expect(titles(player)).toEqual(["C"]);
+        expect(events).toEqual(["trackEnd"]);
+    });
+
+    it.each([
+        ["continued by the recovery", "B", "B", ["C"]],
+        ["back in the queue when it was still searched", "lost", undefined, ["lost", "C"]],
+    ])("is %s when the request fails before the node is known to be gone", async (_, title, current, left) => {
+        const { player, server } = await start([title, "C"]);
+        vi.spyOn(player.node.rest, "request").mockImplementation(() => {
+            setTimeout(() => server.drop({ refuse: true }), 20);
+            return Promise.reject(new TypeError("fetch failed"));
+        });
+        server.end("g");
+        await until(() => context.errors.some((error) => String(error).includes("fetch failed")));
+
+        expect(player.queue.current?.info.title).toBe(current);
+        expect(titles(player)).toEqual(left);
+    });
+
+    it("goes back to the queue after a stop() while the node does not answer", async () => {
+        const { player, server } = await start(["lost", "C"]);
+        vi.spyOn(player.node.rest, "request").mockImplementationOnce(async () => {
+            await player.stop({ destroy: false });
+            throw new TypeError("fetch failed");
+        });
+        server.end("g");
+        await until(() => player.queue.size === 1);
+        await until(() => player.queue.size === 2);
+
+        expect(player.queue.current).toBeNull();
+        expect(titles(player)).toEqual(["lost", "C"]);
+        expect(server.starts).toHaveLength(1);
     });
 
     it("keeps a track played from the event", async () => {

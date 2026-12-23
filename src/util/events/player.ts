@@ -1,4 +1,4 @@
-import { PlayerError, ResolveError } from "../../classes/Errors";
+import { PlayerError, ResolveError, RestError } from "../../classes/Errors";
 import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
 import { State } from "../../types/Node";
@@ -16,6 +16,7 @@ import {
     type TrackStuckEvent,
     type WebSocketClosedEvent,
 } from "../../types/Player";
+import { HttpStatusCodes } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
 import { endedTracks, getPlayAttempt, isPlayerGone } from "../functions/player";
 import { TrackResolution } from "../functions/track";
@@ -136,10 +137,34 @@ export async function isTakenOver(this: PlayerStructure, expected: TrackStructur
 
 /**
  * How many times in a row the node can fail to play a track before the player stops. It keeps a node that
- * answers nothing from emptying the queue.
+ * is not working from emptying the queue.
  * @type {number}
  */
 const MaxNodeFailures: number = 3;
+
+/**
+ *
+ * Leave the player with nothing playing, keeping the queue.
+ * @param {PlayerStructure} this The player.
+ * @returns {void}
+ */
+function setIdle(this: PlayerStructure): void {
+    this.playing = false;
+    this.paused = false;
+    this.queue.current = null;
+}
+
+/**
+ *
+ * Whether the node or the search answered that a track cannot be played. Without an answer, or from a node
+ * that forgot the session, nothing is known of the track.
+ * @param {unknown} error The error of the `play()`.
+ * @returns {boolean} True when the track is the one to blame.
+ */
+function isUnplayable(error: unknown): boolean {
+    if (error instanceof ResolveError) return true;
+    return error instanceof RestError && error.status !== HttpStatusCodes.NotFound;
+}
 
 /**
  *
@@ -147,48 +172,73 @@ const MaxNodeFailures: number = 3;
  * @param {PlayerStructure} this The player whose track ended.
  * @param {Partial<PlayOptions>} [options={}] The options to play it with.
  * @returns {Promise<boolean>} False when the queue ran out and nothing plays.
- * @throws {Error} If the node was lost, the player was destroyed or given another track, or only the save failed.
+ * @throws {Error} If the node was lost or did not answer, the player was destroyed or given another track, or only the save failed.
  */
 async function playNext(this: PlayerStructure, options: Partial<PlayOptions> = {}): Promise<boolean> {
     // A move may have just started the ended track again, which the next track has to replace.
     let noReplace: boolean = !(await this.data.get("internal_nodeChange"));
+    let retried: TrackResolvableStructure | null = null;
     let nodeFailures: number = 0;
 
-    while (this.queue.size) {
+    while (retried || this.queue.size) {
         const { node } = this;
         const { sessionId } = node;
-        const next: TrackResolvableStructure = this.queue.tracks[0]!;
+        const next: TrackResolvableStructure = retried ?? this.queue.tracks[0]!;
         const count: number = getPlayAttempt(this).count + 1;
 
         const isReplaced = (): boolean => getPlayAttempt(this).count > count;
 
         // Whatever is still current is over: it ended, or it could not be played.
-        if (this.queue.current) endedTracks.add(this.queue.current);
+        if (this.queue.current && this.queue.current !== retried) endedTracks.add(this.queue.current);
 
         try {
-            await this.play({ ...options, noReplace });
+            if (retried) await this.play({ ...options, noReplace, track: retried });
+            else await this.play({ ...options, noReplace });
+
             return true;
         } catch (error) {
             // With the track accepted, it plays: only saving the queue failed.
-            if (this.destroyed || isReplaced() || getPlayAttempt(this).isAccepted) throw error;
+            if (this.destroyed || getPlayAttempt(this).isAccepted) throw error;
 
-            // The move or the resume that follows continues the current track, but knows nothing of one that
-            // was still being resolved.
-            if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) {
-                if (!this.queue.current || endedTracks.has(this.queue.current)) await this.queue.unshift(next);
+            const isRefused: boolean = isUnplayable(error);
+            const isLost: boolean = this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId;
+
+            // Not current yet, so the move or the resume that follows would not continue it.
+            const isPending: boolean = !this.queue.current || endedTracks.has(this.queue.current);
+
+            // A request to a node that went away can fail before its socket closes, so a second one without an
+            // answer is not the fault of the track. Waiting here instead would hold the events that follow.
+            if (isReplaced() || isLost || (!isRefused && retried)) {
+                if (isPending) {
+                    if (!isReplaced()) setIdle.call(this);
+                    await this.queue.unshift(next);
+                }
+
                 throw error;
             }
 
-            this.manager.emit(EventNames.PlayerError, this, error);
-            this.manager.debug(
-                DebugLevels.Player,
-                `[Player] -> [Next] The track: ${next.info.title} could not be played for guild: ${this.guildId}`,
-            );
+            if (isRefused) {
+                this.manager.emit(EventNames.PlayerError, this, error);
+                this.manager.debug(
+                    DebugLevels.Player,
+                    `[Player] -> [Next] The track: ${next.info.title} could not be played for guild: ${this.guildId}`,
+                );
 
-            if (!(error instanceof ResolveError)) nodeFailures++;
+                if (!(error instanceof ResolveError)) nodeFailures++;
+            }
+
+            if ((await isTakenOver.call(this, this.queue.current, "the next track")) || isReplaced()) {
+                if (!isRefused && isPending && !this.destroyed) await this.queue.unshift(next);
+                return true;
+            }
+
+            if (!isRefused) {
+                retried = next;
+                if (!isPending) retried = this.queue.current;
+
+                continue;
+            }
         }
-
-        if ((await isTakenOver.call(this, this.queue.current, "the next track")) || isReplaced()) return true;
 
         const isLimited: boolean = hasFailedTooOften.call(this);
         if (isLimited && this.manager.options.playerOptions.onError.limit.destroy) {
@@ -197,15 +247,13 @@ async function playNext(this: PlayerStructure, options: Partial<PlayOptions> = {
         }
 
         if (isLimited || nodeFailures >= MaxNodeFailures) {
-            this.playing = false;
-            this.paused = false;
-            this.queue.current = null;
-
+            setIdle.call(this);
             await this.queue.utils.save();
             return true;
         }
 
-        // The node may have started the failed track without answering.
+        retried = null;
+        // The node may have started the failed track before it refused it.
         noReplace = false;
     }
 
@@ -274,9 +322,7 @@ async function queueEnd(
 
             if (await playNext.call(this, { paused: false })) return;
 
-            this.playing = false;
-            this.paused = false;
-            this.queue.current = null;
+            setIdle.call(this);
         }
     }
 

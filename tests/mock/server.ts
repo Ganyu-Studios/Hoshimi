@@ -45,7 +45,7 @@ export interface MockLavalink {
     /** End the current track of a player, as when it finishes or fails. */
     end(guildId: string, reason?: TrackEndReason): void;
     /** Close the connection. The session is forgotten unless `keepSession` is set. */
-    drop(options?: { keepSession?: boolean; refuse?: boolean }): void;
+    drop(options?: { keepSession?: boolean; refuse?: boolean; lag?: number }): void;
     /** Accept connections again after `drop({ refuse: true })`. */
     accept(): void;
     stop(): Promise<void>;
@@ -92,14 +92,17 @@ export async function startMockLavalink(id = "node-1"): Promise<MockLavalink> {
             player.track = null;
             server.event(guildId, PlayerEventType.TrackEnd, { track, reason });
         },
-        drop({ keepSession = false, refuse = false } = {}) {
+        drop({ keepSession = false, refuse = false, lag = 0 } = {}) {
             accepting = !refuse;
             if (!keepSession) {
                 session = null;
                 server.players.clear();
             }
-            current?.terminate();
+            const socket = current;
             current = null;
+
+            if (lag) setTimeout(() => socket?.terminate(), lag);
+            else socket?.terminate();
         },
         accept() {
             accepting = true;
