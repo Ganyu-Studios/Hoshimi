@@ -339,40 +339,29 @@ export class Queue {
 
     /**
      *
-     * Move a track to a specific position in the queue.
-     * @param {TrackResolvableStructure} track The track to move.
-     * @param {number} to The position to move.
+     * Move one or more tracks to another position in the queue.
+     * @param {TrackResolvableStructure | TrackResolvableStructure[]} tracks The tracks to move, in the order they get. The ones that are not queued are ignored.
+     * @param {number} to The index the first one gets, in the queue without the moved tracks.
      * @returns {Promise<this>} The queue instance.
      * @example
      * ```ts
-     * const queue = player.queue;
-     * await queue.add(track);
-     * await queue.add(track1);
-     * await queue.add(track2);
-     *
-     * console.log(queue.tracks); // [track, track1, track2]
-     * await queue.move(track1, 0);
-     * console.log(queue.tracks); // [track1, track, track2]
+     * await queue.move(track, 0); // plays next
+     * await queue.move(queue.tracks.slice(10, 15), 0); // the tracks 10 to 14 play next
      * ```
      */
-    public async move(track: TrackResolvableStructure, to: number): Promise<this> {
-        const index: number = this.tracks.indexOf(track);
-        if (index === -1) return this;
+    public async move(tracks: TrackResolvableStructure | TrackResolvableStructure[], to: number): Promise<this> {
+        const kept: TrackResolvableStructure[] = [...this.tracks];
+        const moved: TrackResolvableStructure[] = [];
 
-        // Moved in place rather than through splice()/add(): each of those emits and persists on its
-        // own, so a single move used to cost three storage writes and three queueUpdate events.
-        this.tracks.splice(index, 1);
+        for (const track of flatten(tracks)) {
+            const index: number = kept.indexOf(track);
+            if (index !== -1) moved.push(...kept.splice(index, 1));
+        }
 
-        // `to` is a 0-based index into the queue without the moved track; clamped so an out of range
-        // position lands at the start or the end of the queue.
-        const position: number = Math.max(0, Math.min(to, this.tracks.length));
+        if (!moved.length) return this;
 
-        this.tracks.splice(position, 0, track);
-
-        this.player.manager.emit(EventNames.QueueUpdate, this.player, this);
-        this.player.manager.debug(DebugLevels.Queue, `[Queue] -> [Move] Moved track ${track.info.title} to position ${to}.`);
-
-        await this.utils.save();
+        kept.splice(Math.max(0, to), 0, ...moved);
+        await replaceTracks.call(this, kept, `[Queue] -> [Move] Moved ${moved.length} tracks to position ${to}.`);
 
         return this;
     }
@@ -427,32 +416,6 @@ export class Queue {
             seen.add(value);
             return false;
         });
-    }
-
-    /**
-     *
-     * Move tracks that follow each other to another position.
-     * @param {number} start The index of the first track.
-     * @param {number} amount The amount of tracks to move.
-     * @param {number} to The index the first track gets, in the queue without the moved tracks.
-     * @returns {Promise<this>} The queue instance.
-     * @example
-     * ```ts
-     * await queue.moveRange(10, 5, 0); // the tracks 10 to 14 play next
-     * ```
-     */
-    public async moveRange(start: number, amount: number, to: number): Promise<this> {
-        if (!Number.isInteger(start) || !Number.isInteger(amount) || start < 0 || amount < 0)
-            throw new QueueError("The range to move must be made of positive integers.");
-
-        const tracks: TrackResolvableStructure[] = [...this.tracks];
-        const moved: TrackResolvableStructure[] = tracks.splice(start, amount);
-        if (!moved.length) return this;
-
-        tracks.splice(Math.max(0, to), 0, ...moved);
-        await replaceTracks.call(this, tracks, `[Queue] -> [Move] Moved ${moved.length} tracks to position ${to}.`);
-
-        return this;
     }
 
     /**

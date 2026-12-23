@@ -295,7 +295,7 @@ and emit `queueUpdate` once:
 ```typescript
 await player.queue.remove((track) => track.info.author === "Artist");
 await player.queue.dedupe();
-await player.queue.moveRange(10, 5, 0); // tracks 10 to 14 play next
+await player.queue.move(player.queue.tracks.slice(10, 15), 0); // tracks 10 to 14 play next
 ```
 
 ### Resolving the next track early

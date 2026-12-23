@@ -37,11 +37,12 @@ describe("Queue", () => {
         ["move puts a track later", ({ queue }) => queue.move(queue.tracks[0]!, 1), "BACDE"],
         ["move stops at the end", ({ queue }) => queue.move(queue.tracks[0]!, 99), "BCDEA"],
         ["move stops at the start", ({ queue }) => queue.move(queue.tracks[4]!, -5), "EABCD"],
-        ["moveRange puts tracks later", ({ queue }) => queue.moveRange(0, 2, 3), "CDEAB"],
-        ["moveRange puts tracks earlier", ({ queue }) => queue.moveRange(3, 2, 0), "DEABC"],
-        ["moveRange stops at the end", ({ queue }) => queue.moveRange(1, 2, 99), "ADEBC"],
-        ["moveRange stops at the start", ({ queue }) => queue.moveRange(1, 2, -5), "BCADE"],
-        ["moveRange takes what there is", ({ queue }) => queue.moveRange(4, 9, 1), "AEBCD"],
+        ["move puts several tracks later", ({ queue }) => queue.move(queue.tracks.slice(0, 2), 3), "CDEAB"],
+        ["move puts several tracks earlier", ({ queue }) => queue.move(queue.tracks.slice(3), 0), "DEABC"],
+        ["move stops several tracks at the end", ({ queue }) => queue.move(queue.tracks.slice(1, 3), 99), "ADEBC"],
+        ["move takes tracks that are apart", ({ queue }) => queue.move([queue.tracks[4]!, queue.tracks[1]!], 1), "AEBCD"],
+        ["move ignores the ones that are not queued", ({ queue }) => queue.move([track("X"), queue.tracks[2]!], 0), "CABDE"],
+        ["move takes the whole queue", ({ queue }) => queue.move(queue.tracks, 2), "ABCDE"],
         ["remove takes one track", ({ queue }) => queue.remove(queue.tracks[1]!), "ACDE"],
         ["remove takes every match", ({ queue }) => queue.remove(({ info }, index) => info.title === "A" || index > 2), "BC"],
     ])("%s, and saves and announces it once", async (_, run, expected) => {
@@ -56,7 +57,7 @@ describe("Queue", () => {
     it.each<[string, (context: Context) => Promise<unknown>]>([
         ["move of a track that is not queued", ({ queue }) => queue.move(track("A"), 1)],
         ["remove of a track that is not queued", ({ queue }) => queue.remove(track("A"))],
-        ["moveRange from out of the queue", ({ queue }) => queue.moveRange(9, 1, 0)],
+        ["move of no tracks", ({ queue }) => queue.move([], 0)],
         ["dedupe without duplicates", ({ queue }) => queue.dedupe(({ info }) => info.title)],
     ])("%s changes nothing", async (_, run) => {
         const context = setup();
@@ -81,13 +82,6 @@ describe("Queue", () => {
         await queue.splice(0, 0, track("X"));
 
         expect(order()).toBe("X");
-    });
-
-    it("moveRange refuses a range that is not a positive one", async () => {
-        const { queue } = setup();
-
-        await expect(queue.moveRange(-1, 2, 0)).rejects.toThrow(QueueError);
-        await expect(queue.moveRange(0, Number.NaN, 0)).rejects.toThrow(QueueError);
     });
 
     it("dedupe keeps the first track with a link, or with a key of your own", async () => {
