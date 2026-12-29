@@ -4,203 +4,127 @@ import { EventNames } from "../../src/types/Manager";
 import { NodeSortTypes, State } from "../../src/types/Node";
 import { createRealManager, createRealNode } from "../helpers";
 
+const setup = () => {
+    const manager = createRealManager();
+    return { manager, nodeManager: manager.nodeManager };
+};
+
 describe("NodeManager", () => {
-    it("create returns existing node when id already exists", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
+    it("creates, finds and deletes a node by id or by the node itself", () => {
+        const { manager, nodeManager } = setup();
+        const emit = vi.spyOn(manager, "emit");
+        const options = { host: "localhost", port: 2333, password: "pass" };
+        const node = nodeManager.create(options);
 
-        const existing = createRealNode(manager, { id: "node-1" });
+        expect(node.id).toBe("localhost:2333");
+        expect(nodeManager.create({ ...options, id: node.id })).toBe(node);
+        expect(emit.mock.calls).toEqual([[EventNames.NodeCreate, node]]);
 
-        const result = nodeManager.create({
-            id: "node-1",
-            host: "localhost",
-            port: 2333,
-            password: "pass",
-        });
-
-        expect(result).toBe(existing);
+        expect(nodeManager.get(node.id)).toBe(node);
+        expect(nodeManager.get(node)).toBe(node);
+        expect(nodeManager.delete(node)).toBe(true);
+        expect(nodeManager.get(node.id)).toBeUndefined();
     });
 
-    it("create builds and stores a new node and emits NodeCreate", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
-        const emitSpy = vi.spyOn(manager, "emit");
+    it.each([
+        ["connect", [State.Idle, State.Disconnected]],
+        ["reconnect", [State.Idle, State.Disconnected]],
+        ["disconnect", [State.Idle, State.Connected]],
+        ["destroy", [State.Idle, State.Connected, State.Disconnected]],
+    ] as const)("%s reaches one node, and its All version every node it applies to", (method, states) => {
+        const { manager, nodeManager } = setup();
+        const called: string[] = [];
+        for (const state of [State.Idle, State.Connected, State.Disconnected]) {
+            const node = createRealNode(manager, { id: state.toString() });
+            node.state = state;
+            vi.spyOn(node, method).mockImplementation(() => void called.push(node.id));
+        }
 
-        const result = nodeManager.create({
-            id: "node-2",
-            host: "localhost",
-            port: 2333,
-            password: "pass",
-        });
+        nodeManager[method](State.Idle.toString());
+        nodeManager[method]("unknown");
+        expect(called.splice(0)).toEqual([State.Idle.toString()]);
 
-        expect(result).toBeDefined();
-        expect(result.id).toBe("node-2");
-        expect(nodeManager.get("node-2")).toBe(result);
-        expect(emitSpy).toHaveBeenCalledWith(EventNames.NodeCreate, result);
+        nodeManager[`${method}All`]();
+        expect(called).toEqual(states.map(String));
     });
+});
 
-    it("delete and get work with id and node reference", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
-        const node = createRealNode(manager, { id: "node-x" });
+describe("NodeManager.getLeastUsed", () => {
+    /** Three nodes with the regions of the real world and a different amount of players. */
+    const setupNodes = () => {
+        const { manager, nodeManager } = setup();
+        const node = (id: string, players: number, regions?: string[]) => {
+            const created = createRealNode(manager, { id, regions });
+            created.stats = { players, cpu: { systemLoad: 0 } } as never;
+            return created;
+        };
 
-        expect(nodeManager.get("node-x")).toBe(node);
-        expect(nodeManager.get(node as never)).toBe(node);
+        return {
+            manager,
+            nodeManager,
+            eu: node("eu", 50, ["rotterdam", "Frankfurt"]),
+            eu2: node("eu2", 20, ["rotterdam"]),
+            us: node("us", 1),
+        };
+    };
 
-        expect(nodeManager.delete(node as never)).toBe(true);
-        expect(nodeManager.get("node-x")).toBeUndefined();
-    });
-
-    it("connect/disconnect/reconnect/destroy delegate to target node", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
-        const node = createRealNode(manager, { id: "node-op" });
-        node.state = State.Idle;
-
-        const connectSpy = vi.spyOn(node, "connect").mockImplementation(() => {
-            node.state = State.Connected;
-        });
-        const disconnectSpy = vi.spyOn(node, "disconnect").mockImplementation(() => {
-            node.state = State.Disconnected;
-        });
-        const reconnectSpy = vi.spyOn(node, "reconnect").mockImplementation(() => {});
-        const destroySpy = vi.spyOn(node, "destroy").mockImplementation(() => {
-            node.state = State.Destroyed;
-        });
-
-        nodeManager.connect(node.id);
-        nodeManager.disconnect(node.id);
-        nodeManager.reconnect(node.id);
-        nodeManager.destroy(node.id);
-
-        expect(connectSpy).toHaveBeenCalledTimes(1);
-        expect(disconnectSpy).toHaveBeenCalledTimes(1);
-        expect(reconnectSpy).toHaveBeenCalledTimes(1);
-        expect(destroySpy).toHaveBeenCalledTimes(1);
-    });
-
-    it("getLeastUsed throws when there are no connected nodes", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
+    it("throws when no node is connected", () => {
+        const { manager, nodeManager } = setup();
+        createRealNode(manager).state = State.Disconnected;
 
         expect(() => nodeManager.getLeastUsed()).toThrow(NodeManagerError);
     });
 
-    it("getLeastUsed selects the lowest penalty connected node", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
+    it("skips a disconnected node", () => {
+        const { nodeManager, us } = setupNodes();
+        expect(nodeManager.getLeastUsed()).toBe(us);
 
-        const n1 = createRealNode(manager, { id: "n1" });
-        n1.state = State.Connected;
-        n1.stats = {
-            players: 8,
-            playingPlayers: 0,
-            uptime: 0,
-            memory: { free: 0, used: 0, allocated: 1, reservable: 0 },
-            cpu: { cores: 1, systemLoad: 0, lavalinkLoad: 0 },
-            frameStats: null,
-        } as never;
-
-        const n2 = createRealNode(manager, { id: "n2" });
-        n2.state = State.Connected;
-        n2.stats = {
-            players: 2,
-            playingPlayers: 0,
-            uptime: 0,
-            memory: { free: 0, used: 0, allocated: 1, reservable: 0 },
-            cpu: { cores: 1, systemLoad: 0, lavalinkLoad: 0 },
-            frameStats: null,
-        } as never;
-
-        const n3 = createRealNode(manager, { id: "n3" });
-        n3.state = State.Disconnected;
-
-        expect(nodeManager.getLeastUsed(NodeSortTypes.Penalties)).toBe(n2);
+        us.state = State.Disconnected;
+        expect(nodeManager.getLeastUsed().id).toBe("eu2");
     });
 
-    it("getLeastUsed supports players sort", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
-
-        const n1 = createRealNode(manager, { id: "n1" });
-        n1.state = State.Connected;
-        n1.stats = {
-            players: 10,
-            playingPlayers: 2,
-            uptime: 0,
-            cpu: { cores: 1, systemLoad: 0.2, lavalinkLoad: 0.2 },
-            memory: { free: 1, used: 1, allocated: 2, reservable: 3 },
+    // The best node of each type is the worst one of the others.
+    it.each([
+        [NodeSortTypes.Players, { players: 1 }],
+        [NodeSortTypes.PlayingPlayers, { playingPlayers: 1 }],
+        [NodeSortTypes.SystemLoad, { cpu: { systemLoad: 0.1, lavalinkLoad: 0.9 } }],
+        [NodeSortTypes.LavalinkLoad, { cpu: { systemLoad: 0.9, lavalinkLoad: 0.1 } }],
+        [NodeSortTypes.Cpu, { cpu: { systemLoad: 0.4, lavalinkLoad: 0.4 } }],
+        [NodeSortTypes.Memory, { memory: { used: 1, allocated: 10 } }],
+        [NodeSortTypes.Penalties, { players: 1 }],
+    ])("sorts by %s", (type, better) => {
+        const { manager, nodeManager } = setup();
+        const stats = {
+            players: 9,
+            playingPlayers: 9,
+            cpu: { systemLoad: 0.5, lavalinkLoad: 0.5 },
+            memory: { used: 9, allocated: 10 },
             frameStats: null,
-        } as never;
+        };
+        createRealNode(manager, { id: "a" }).stats = stats as never;
+        createRealNode(manager, { id: "b" }).stats = { ...stats, ...better } as never;
+        createRealNode(manager, { id: "c" }).stats = stats as never;
 
-        const n2 = createRealNode(manager, { id: "n2" });
-        n2.state = State.Connected;
-        n2.stats = {
-            players: 2,
-            playingPlayers: 1,
-            uptime: 0,
-            cpu: { cores: 1, systemLoad: 0.1, lavalinkLoad: 0.1 },
-            memory: { free: 1, used: 1, allocated: 2, reservable: 3 },
-            frameStats: null,
-        } as never;
-
-        nodeManager.nodes.set(n1.id, n1);
-        nodeManager.nodes.set(n2.id, n2);
-
-        expect(nodeManager.getLeastUsed(NodeSortTypes.Players)).toBe(n2);
+        expect(nodeManager.getLeastUsed(type).id).toBe("b");
     });
 
-    it("connectAll/disconnectAll/reconnectAll/destroyAll operate over matching nodes", () => {
-        const manager = createRealManager();
-        const nodeManager = manager.nodeManager;
+    it("chooses the least used node of a region, or of all when the region has none", () => {
+        const { nodeManager, eu, eu2 } = setupNodes();
 
-        const connected = createRealNode(manager, { id: "connected" });
-        connected.state = State.Connected;
+        expect(nodeManager.getLeastUsed(undefined, "rotterdam").id).toBe("eu2");
+        expect(nodeManager.getLeastUsed(undefined, "frankfurt").id).toBe("eu");
+        expect(nodeManager.getLeastUsed(undefined, "japan").id).toBe("us");
 
-        const disconnected = createRealNode(manager, { id: "disconnected" });
-        disconnected.state = State.Disconnected;
+        eu.state = State.Disconnected;
+        eu2.state = State.Disconnected;
+        expect(nodeManager.getLeastUsed(undefined, "rotterdam").id).toBe("us");
+    });
 
-        const idle = createRealNode(manager, { id: "idle" });
-        idle.state = State.Idle;
+    it("gives a new player the node it asks for, then the one of its region", () => {
+        const { manager } = setupNodes();
+        const options = { voiceId: "v", region: "rotterdam" };
 
-        nodeManager.nodes.set(connected.id, connected);
-        nodeManager.nodes.set(disconnected.id, disconnected);
-        nodeManager.nodes.set(idle.id, idle);
-
-        const connectSpyDisconnected = vi.spyOn(disconnected, "connect").mockImplementation(() => {});
-        const connectSpyIdle = vi.spyOn(idle, "connect").mockImplementation(() => {});
-        const connectSpyConnected = vi.spyOn(connected, "connect").mockImplementation(() => {});
-
-        nodeManager.connectAll();
-        expect(connectSpyDisconnected).toHaveBeenCalledTimes(1);
-        expect(connectSpyIdle).toHaveBeenCalledTimes(1);
-        expect(connectSpyConnected).not.toHaveBeenCalled();
-
-        const disconnectSpyConnected = vi.spyOn(connected, "disconnect").mockImplementation(() => {});
-        const disconnectSpyIdle = vi.spyOn(idle, "disconnect").mockImplementation(() => {});
-        const disconnectSpyDisconnected = vi.spyOn(disconnected, "disconnect").mockImplementation(() => {});
-
-        nodeManager.disconnectAll();
-        expect(disconnectSpyConnected).toHaveBeenCalledTimes(1);
-        expect(disconnectSpyIdle).toHaveBeenCalledTimes(1);
-        expect(disconnectSpyDisconnected).not.toHaveBeenCalled();
-
-        const reconnectSpyConnected = vi.spyOn(connected, "reconnect").mockImplementation(() => {});
-        const reconnectSpyDisconnected = vi.spyOn(disconnected, "reconnect").mockImplementation(() => {});
-        const reconnectSpyIdle = vi.spyOn(idle, "reconnect").mockImplementation(() => {});
-
-        nodeManager.reconnectAll();
-        expect(reconnectSpyConnected).not.toHaveBeenCalled();
-        expect(reconnectSpyDisconnected).toHaveBeenCalledTimes(1);
-        expect(reconnectSpyIdle).toHaveBeenCalledTimes(1);
-
-        const destroySpyConnected = vi.spyOn(connected, "destroy").mockImplementation(() => {});
-        const destroySpyDisconnected = vi.spyOn(disconnected, "destroy").mockImplementation(() => {});
-        const destroySpyIdle = vi.spyOn(idle, "destroy").mockImplementation(() => {});
-
-        nodeManager.destroyAll();
-        expect(destroySpyConnected).toHaveBeenCalledTimes(1);
-        expect(destroySpyDisconnected).toHaveBeenCalledTimes(1);
-        expect(destroySpyIdle).toHaveBeenCalledTimes(1);
+        expect(manager.playerManager.create({ ...options, guildId: "a" }).node.id).toBe("eu2");
+        expect(manager.playerManager.create({ ...options, guildId: "b", node: "us" }).node.id).toBe("us");
     });
 });

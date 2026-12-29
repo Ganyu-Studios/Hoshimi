@@ -7,6 +7,23 @@ import { Track, type TrackResolvableStructure, UnresolvedTrack } from "../Track"
 import { QueueUtils } from "./Utils";
 
 /**
+ *
+ * Replace the tracks, announcing and saving the change once.
+ * @param {Queue} this The queue to change.
+ * @param {TrackResolvableStructure[]} tracks The new tracks.
+ * @param {string} message The debug line.
+ * @returns {Promise<void>}
+ */
+async function replaceTracks(this: Queue, tracks: TrackResolvableStructure[], message: string): Promise<void> {
+    this.tracks.splice(0, this.tracks.length, ...tracks);
+
+    this.player.manager.emit(EventNames.QueueUpdate, this.player, this);
+    this.player.manager.debug(DebugLevels.Queue, message);
+
+    await this.utils.save();
+}
+
+/**
  * Class representing a queue.
  * @class Queue
  */
@@ -192,7 +209,7 @@ export class Queue {
         const tracks: TrackResolvableStructure[] = flatten(track);
 
         if (typeof position === "number" && position >= 0 && position < this.tracks.length) {
-            await this.splice(position, 0, ...tracks);
+            await this.splice(position, 0, tracks);
             return this;
         }
 
@@ -322,42 +339,83 @@ export class Queue {
 
     /**
      *
-     * Move a track to a specific position in the queue.
-     * @param {TrackResolvableStructure} track The track to move.
-     * @param {number} to The position to move.
+     * Move one or more tracks to another position in the queue.
+     * @param {TrackResolvableStructure | TrackResolvableStructure[]} tracks The tracks to move, in the order they get. The ones that are not queued are ignored.
+     * @param {number} to The index the first one gets, in the queue without the moved tracks.
      * @returns {Promise<this>} The queue instance.
      * @example
      * ```ts
-     * const queue = player.queue;
-     * await queue.add(track);
-     * await queue.add(track1);
-     * await queue.add(track2);
-     *
-     * console.log(queue.tracks); // [track, track1, track2]
-     * await queue.move(track1, 0);
-     * console.log(queue.tracks); // [track1, track, track2]
+     * await queue.move(track, 0); // plays next
+     * await queue.move(queue.tracks.slice(10, 15), 0); // the tracks 10 to 14 play next
      * ```
      */
-    public async move(track: TrackResolvableStructure, to: number): Promise<this> {
-        const index: number = this.tracks.indexOf(track);
-        if (index === -1) return this;
+    public async move(tracks: TrackResolvableStructure | TrackResolvableStructure[], to: number): Promise<this> {
+        const kept: TrackResolvableStructure[] = [...this.tracks];
+        const moved: TrackResolvableStructure[] = [];
 
-        // Moved in place rather than through splice()/add(): each of those emits and persists on its
-        // own, so a single move used to cost three storage writes and three queueUpdate events.
-        this.tracks.splice(index, 1);
+        for (const track of flatten(tracks)) {
+            const index: number = kept.indexOf(track);
+            if (index !== -1) moved.push(...kept.splice(index, 1));
+        }
 
-        // `to` is a 0-based index into the queue without the moved track; clamped so an out of range
-        // position lands at the start or the end of the queue.
-        const position: number = Math.max(0, Math.min(to, this.tracks.length));
+        if (!moved.length) return this;
 
-        this.tracks.splice(position, 0, track);
-
-        this.player.manager.emit(EventNames.QueueUpdate, this.player, this);
-        this.player.manager.debug(DebugLevels.Queue, `[Queue] -> [Move] Moved track ${track.info.title} to position ${to}.`);
-
-        await this.utils.save();
+        kept.splice(Math.max(0, to), 0, ...moved);
+        await replaceTracks.call(this, kept, `[Queue] -> [Move] Moved ${moved.length} tracks to position ${to}.`);
 
         return this;
+    }
+
+    /**
+     *
+     * Remove a track, or every track that matches.
+     * @param {TrackResolvableStructure | ((track: TrackResolvableStructure, index: number) => boolean)} target The track, or what to match.
+     * @returns {Promise<TrackResolvableStructure[]>} The removed tracks.
+     * @example
+     * ```ts
+     * await queue.remove(track);
+     * await queue.remove((track) => track.requester?.id === userId);
+     * ```
+     */
+    public async remove(
+        target: TrackResolvableStructure | ((track: TrackResolvableStructure, index: number) => boolean),
+    ): Promise<TrackResolvableStructure[]> {
+        const matches = (track: TrackResolvableStructure, index: number): boolean =>
+            typeof target === "function" ? target(track, index) : track === target;
+
+        const removed: TrackResolvableStructure[] = [];
+        const kept: TrackResolvableStructure[] = [];
+        for (const [index, track] of this.tracks.entries()) (matches(track, index) ? removed : kept).push(track);
+
+        if (removed.length) await replaceTracks.call(this, kept, `[Queue] -> [Remove] Removed ${removed.length} tracks from the queue.`);
+
+        return removed;
+    }
+
+    /**
+     *
+     * Remove the tracks that are in the queue more than once, keeping the first of each.
+     * @param {(track: TrackResolvableStructure) => unknown} [key] What makes two tracks the same, their link by default.
+     * @returns {Promise<TrackResolvableStructure[]>} The removed tracks.
+     * @example
+     * ```ts
+     * await queue.dedupe();
+     * await queue.dedupe((track) => track.info.title.toLowerCase());
+     * ```
+     */
+    public dedupe(
+        key: (track: TrackResolvableStructure) => unknown = ({ info, encoded }): unknown =>
+            info.uri ?? encoded ?? `${info.author} - ${info.title}`,
+    ): Promise<TrackResolvableStructure[]> {
+        const seen: Set<unknown> = new Set();
+
+        return this.remove((track): boolean => {
+            const value: unknown = key(track);
+            if (seen.has(value)) return true;
+
+            seen.add(value);
+            return false;
+        });
     }
 
     /**

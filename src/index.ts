@@ -3,6 +3,7 @@ export * from "./classes/Errors";
 export * from "./classes/Hoshimi";
 
 // Exports related to the node, lyrics manager, node manager and the rest.
+export * from "./classes/node/Breaker";
 export * from "./classes/node/Lyrics";
 export * from "./classes/node/Manager";
 export * from "./classes/node/Node";
@@ -15,7 +16,9 @@ export * from "./classes/player/filters/LavalinkPlugin";
 export * from "./classes/player/filters/Manager";
 
 // Exports related to player.
+export * from "./classes/player/Manager";
 export * from "./classes/player/Player";
+export * from "./classes/player/SponsorBlock";
 export * from "./classes/player/Voice";
 
 // Exports related to queue.
@@ -26,6 +29,7 @@ export * from "./classes/storage/adapters/PlayerAdapter";
 export * from "./classes/storage/adapters/QueueAdapter";
 export * from "./classes/storage/PlayerMemory";
 export * from "./classes/storage/QueueMemory";
+export * from "./classes/storage/SearchMemory";
 
 // Exports related to tracks.
 export * from "./classes/Track";
@@ -52,6 +56,6 @@ export * from "./util/constants";
 // it: without this, a consumer's `Hoshimi` type would reference a name they cannot resolve.
 export * from "./util/emitter";
 // The built-in `byLibrary` resume handler, exported so a custom `resumeFn` can reuse or wrap it.
-export { resumeByLibrary } from "./util/events/player";
+export { resumeByLibrary } from "./util/events/resume";
 // Exports related to track utilities.
 export { TrackResolution } from "./util/functions/track";

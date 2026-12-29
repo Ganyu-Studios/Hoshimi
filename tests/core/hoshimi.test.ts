@@ -1,87 +1,106 @@
-import { describe, expect, it } from "vitest";
-import { HoshimiDefaultOptions, type HoshimiOptions } from "../../src";
-import { ManagerError, OptionError } from "../../src/classes/Errors";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HoshimiDefaultOptions } from "../../src";
+import { ManagerError } from "../../src/classes/Errors";
 import { Hoshimi } from "../../src/classes/Hoshimi";
 import { QueueMemoryStorage } from "../../src/classes/storage/QueueMemory";
-import { State } from "../../src/types/Node";
+import { EventNames } from "../../src/types/Manager";
+import { LoadType, State } from "../../src/types/Node";
+import { createMockTrackData, createRealManager, createRealNode } from "../helpers";
 
-function createOptions() {
-    return {
-        sendPayload: HoshimiDefaultOptions.sendPayload,
-        nodes: HoshimiDefaultOptions.nodes,
-    } as HoshimiOptions;
-}
+afterEach(() => vi.restoreAllMocks());
 
 describe("Hoshimi", () => {
-    it("throws ManagerError when options are missing", () => {
+    it("needs options", () => {
         expect(() => new Hoshimi(undefined as never)).toThrow(ManagerError);
     });
 
-    it("throws OptionError when maxHistory is not a non-negative integer", () => {
-        for (const maxHistory of [Number.NaN, -1, 2.5, Number.POSITIVE_INFINITY, "25"]) {
-            expect(() => new Hoshimi({ ...createOptions(), queueOptions: { maxHistory } } as never)).toThrow(OptionError);
-        }
+    it("gives each manager its own queue storage, and keeps a custom one", () => {
+        const { storage } = createRealManager().options.queueOptions;
 
-        expect(() => new Hoshimi({ ...createOptions(), queueOptions: { maxHistory: 0 } } as never)).not.toThrow();
-        expect(new Hoshimi({ ...createOptions(), queueOptions: { maxHistory: 10 } } as never).options.queueOptions.maxHistory).toBe(10);
+        expect(storage).toBeInstanceOf(QueueMemoryStorage);
+        expect(createRealManager().options.queueOptions.storage).not.toBe(storage);
+        expect(createRealManager({ queueOptions: { storage } }).options.queueOptions.storage).toBe(storage);
     });
 
-    it("init rejects a missing client id and the placeholder default", () => {
-        const manager = new Hoshimi(createOptions());
+    it("init needs a real client id", () => {
+        const manager = createRealManager();
 
-        expect(manager.options.client.id).toBe(HoshimiDefaultOptions.client.id);
-
-        expect(() => manager.init({} as never)).toThrow(ManagerError);
-        expect(() => manager.init({ id: HoshimiDefaultOptions.client.id })).toThrow(ManagerError);
-        expect(() => manager.init({ id: "" })).toThrow(ManagerError);
+        for (const info of [{}, { id: "" }, { id: HoshimiDefaultOptions.client.id }])
+            expect(() => manager.init(info as never)).toThrow(ManagerError);
 
         expect(manager.ready).toBe(false);
         expect(manager.nodeManager.nodes.size).toBe(0);
     });
 
-    it("sets default options when constructed", () => {
-        const manager = new Hoshimi(createOptions());
+    it("init reports a node that cannot connect and goes on with the others", () => {
+        const node = { host: "127.0.0.1", port: 1, password: "pass" };
+        const manager = createRealManager({
+            nodes: [
+                { ...node, id: "bad", host: "not a host" },
+                { ...node, id: "good" },
+            ],
+        });
+        const errors: string[] = [];
+        manager.on(EventNames.NodeError, (failed) => errors.push(failed.id));
+        manager.init({ id: "1" });
 
-        expect(manager.options.defaultSearchSource).toBeDefined();
-        expect(manager.options.queueOptions.storage).toBeDefined();
+        expect(errors).toEqual(["bad"]);
+        expect(manager.ready).toBe(true);
+        manager.nodeManager.destroyAll();
     });
 
-    it("gives each manager its own default queue storage, and keeps a custom one", () => {
-        const a = new Hoshimi(createOptions());
-        const b = new Hoshimi(createOptions());
+    it("isUsable needs the manager to be ready and a connected node", () => {
+        const manager = createRealManager();
+        const node = createRealNode(manager);
+        expect(manager.isUsable()).toBe(false);
 
-        expect(a.options.queueOptions.storage).toBeInstanceOf(QueueMemoryStorage);
-        expect(a.options.queueOptions.storage).not.toBe(b.options.queueOptions.storage);
+        manager.ready = true;
+        expect(manager.isUsable()).toBe(true);
+        expect(manager.isUseable()).toBe(true);
 
-        const storage = new QueueMemoryStorage();
-        const c = new Hoshimi({ ...createOptions(), queueOptions: { storage } });
-
-        expect(c.options.queueOptions.storage).toBe(storage);
-    });
-
-    it("isUsable returns false when manager is not ready", () => {
-        const manager = new Hoshimi(createOptions());
-        manager.ready = false;
-
+        node.state = State.Disconnected;
         expect(manager.isUsable()).toBe(false);
     });
+});
 
-    it("isUsable returns true when ready and a connected node exists", () => {
-        const manager = new Hoshimi(createOptions());
+describe("Hoshimi.search", () => {
+    const data = createMockTrackData({ info: { title: "found" } });
+    const playlist = { info: { name: "mix", selectedTrack: -1 }, pluginInfo: { type: "playlist" }, tracks: [data, data] };
+    const exception = { message: "broken", severity: "common", cause: "cause" };
+    const empty = { exception: null, playlist: null, pluginInfo: null };
 
-        manager.ready = true;
-        manager.nodeManager.nodes.set("node-1", { id: "node-1", state: State.Connected } as never);
+    it.each([
+        [{ loadType: LoadType.Search, data: [data] }, { ...empty, loadType: LoadType.Search }, 1],
+        [{ loadType: LoadType.Track, data }, { ...empty, loadType: LoadType.Track, pluginInfo: {} }, 1],
+        [
+            { loadType: LoadType.Playlist, data: playlist },
+            { ...empty, loadType: LoadType.Playlist, playlist, pluginInfo: playlist.pluginInfo },
+            2,
+        ],
+        [{ loadType: LoadType.Error, data: exception }, { ...empty, loadType: LoadType.Error, exception }, 0],
+        [{ loadType: LoadType.Empty, data: {} }, { ...empty, loadType: LoadType.Empty }, 0],
+        [{ loadType: "unknown", data: {} }, { ...empty, loadType: LoadType.Empty }, 0],
+        [null, { ...empty, loadType: LoadType.Empty }, 0],
+    ])("gives the result of %j", async (answer, expected, amount) => {
+        const manager = createRealManager();
+        vi.mocked(createRealNode(manager).rest.request).mockResolvedValue(answer);
+        const requester = { id: "1" };
+        const { tracks, ...result } = await manager.search({ query: "a", requester });
 
-        expect(manager.isUsable()).toBe(true);
+        expect(result).toEqual(expected);
+        expect(tracks.map((track) => [track.info.title, track.requester])).toEqual(Array(amount).fill(["found", requester]));
     });
 
-    it("isUseable is a deprecated alias of isUsable", () => {
-        const manager = new Hoshimi(createOptions());
+    it("uses the node it is asked for, and refuses an unknown one", async () => {
+        const manager = createRealManager();
+        createRealNode(manager, { id: "a" });
+        const node = createRealNode(manager, { id: "b" });
+        const search = vi.spyOn(node, "search");
 
-        manager.ready = true;
-        manager.nodeManager.nodes.set("node-1", { id: "node-1", state: State.Connected } as never);
+        await manager.search({ query: "a", node: "b", requester: {} });
+        await manager.search({ query: "a", node, requester: {} });
+        expect(search).toHaveBeenCalledTimes(2);
 
-        expect(manager.isUseable()).toBe(manager.isUsable());
-        expect(manager.isUseable()).toBe(true);
+        await expect(manager.search({ query: "a", node: "c", requester: {} })).rejects.toThrow(ManagerError);
     });
 });

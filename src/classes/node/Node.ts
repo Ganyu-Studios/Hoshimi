@@ -12,6 +12,7 @@ import {
     type NodeOptions,
     type ResumableHeaders,
     type SearchQuery,
+    type SessionStore,
     State,
     type Stats,
     type UserAgent,
@@ -28,15 +29,95 @@ import type {
 import {
     type LyricsManagerStructure,
     type NodeManagerStructure,
+    type PlayerStructure,
     type RestStructure,
     Structures,
     type TrackStructure,
 } from "../../types/Structures";
 import { HoshimiAgent, HoshimiDefaultOptions } from "../../util/constants";
 import { clearHeartbeatTimer, onClose, onError, onMessage, onOpen } from "../../util/events/websocket";
-import { readySession, stringify, toHeaderValue, updatePlayerState } from "../../util/functions/utils";
+import { getSessionStore, readySession, toHeaderValue } from "../../util/functions/node";
+import { settlePlayers, updatePlayerState } from "../../util/functions/player";
+import { searchCached } from "../../util/functions/search";
+import { stringify } from "../../util/functions/utils";
 import { Validations } from "../../util/functions/validations";
 import { NodeError } from "../Errors";
+import { NodeBreaker } from "./Breaker";
+
+/**
+ *
+ * Open the websocket.
+ * @param {Node} this The node to connect.
+ * @param {State} previous The state to go back to when the socket cannot be created.
+ * @returns {void}
+ */
+function openSocket(this: Node, previous: State): void {
+    // `Client-Name` is the bot's name as Discord gives it, so it can hold anything a user can
+    // type. Everything that reaches a header goes through the same cleaning, since one bad
+    // character makes the WebSocket constructor throw and leaves the node unusable.
+    const headers: ResumableHeaders = {
+        Authorization: this.options.password,
+        "User-Id": this.nodeManager.manager.options.client.id,
+        "Client-Name": toHeaderValue(this.nodeManager.manager.options.client.username!, HoshimiDefaultOptions.client.username),
+        "User-Agent": toHeaderValue(this.rest.userAgent, HoshimiAgent) as UserAgent,
+    };
+
+    if (this.options.sessionId) {
+        headers["Session-Id"] = this.options.sessionId;
+        this.sessionId = this.options.sessionId;
+
+        this.nodeManager.manager.debug(
+            DebugLevels.Node,
+            `[Socket] -> [${this.id}]: The session id is present. | Session: ${this.options.sessionId} | Resuming: ${this.session.resuming}`,
+        );
+    }
+
+    // A throw here — a malformed address, a header the cleaning could not save — would otherwise
+    // leave the state on `Connecting`, and every later attempt returns early on that, so the node
+    // would stay dead for the rest of the process instead of retrying.
+    try {
+        this.ws = new WebSocket(this.address, { headers: { ...headers } });
+    } catch (error) {
+        this.state = previous;
+        throw error;
+    }
+
+    this.ws.on("upgrade", onOpen.bind(this));
+    this.ws.on("message", onMessage.bind(this));
+    this.ws.on("error", onError.bind(this));
+    this.ws.on("close", onClose.bind(this));
+
+    this.nodeManager.manager.debug(
+        DebugLevels.Node,
+        `[Socket] -> [${this.id}]: Connecting to ${this.address} | State: ${this.state} | Session: ${this.sessionId} | Resumed: ${this.session.resuming} | Penalties: ${this.penalties} | Reconnects: ${this.retryAmount}`,
+    );
+}
+
+/**
+ *
+ * Open the websocket with the session id saved for the node, or without one when the store fails.
+ * @param {Node} this The node to connect.
+ * @param {SessionStore} store The store to read.
+ * @param {State} previous The state to go back to when the socket cannot be created.
+ * @returns {Promise<void>}
+ */
+async function connectStored(this: Node, store: SessionStore, previous: State): Promise<void> {
+    try {
+        const sessionId: string | null | undefined = await store.get(this.id);
+        if (sessionId) this.options.sessionId = sessionId;
+    } catch (error) {
+        this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    }
+
+    // The node was disconnected, destroyed or connected again while the store was read.
+    if (this.state !== State.Connecting || this.ws) return;
+
+    try {
+        openSocket.call(this, previous);
+    } catch (error) {
+        this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+    }
+}
 
 /**
  * Class representing a Lavalink node.
@@ -68,6 +149,13 @@ export class Node {
     readonly lyricsManager: LyricsManagerStructure;
 
     /**
+     * The breaker that avoids the node while it keeps failing.
+     * @type {NodeBreaker}
+     * @readonly
+     */
+    readonly breaker: NodeBreaker = new NodeBreaker(this);
+
+    /**
      * The delay between reconnect attempts.
      * @type {number}
      */
@@ -78,6 +166,19 @@ export class Node {
      * @type {number}
      */
     public retryAmount: number;
+
+    /**
+     * The amount of reconnect attempts made since the last successful connection.
+     * @type {number}
+     */
+    public reconnectAttempts: number = 0;
+
+    /**
+     * Whether the node takes no players, because {@link Node.drain} was called. Set it to false to use the
+     * node again.
+     * @type {boolean}
+     */
+    public draining: boolean = false;
 
     /**
      * The WebSocket for the node.
@@ -175,6 +276,7 @@ export class Node {
         this.options = {
             ...options,
             sessionId: options.sessionId ?? "",
+            regions: options.regions ?? [],
             id: options.id ?? `${options.host}:${options.port}`,
             restTimeout: options.restTimeout ?? nodeManager.manager.options.restOptions.restTimeout ?? 10000,
             secure: options.secure ?? false,
@@ -359,8 +461,12 @@ export class Node {
         };
 
         const identifier: string = Validations.validateQuery(query);
+        Validations.validateUrl(identifier, this.nodeManager.manager.options.urlFilter);
 
-        return this.rest.route.loadtracks.get({ query: { identifier, ...query.params } });
+        const params: { [key: string]: string; identifier: string } = { identifier, ...query.params };
+        if (!this.nodeManager.manager.options.searchCache.ttl) return this.rest.route.loadtracks.get({ query: params });
+
+        return searchCached.call(this, params);
     }
 
     /**
@@ -392,45 +498,15 @@ export class Node {
 
         this.state = State.Connecting;
 
-        // `Client-Name` is the bot's name as Discord gives it, so it can hold anything a user can
-        // type. Everything that reaches a header goes through the same cleaning, since one bad
-        // character makes the WebSocket constructor throw and leaves the node unusable.
-        const headers: ResumableHeaders = {
-            Authorization: this.options.password,
-            "User-Id": this.nodeManager.manager.options.client.id,
-            "Client-Name": toHeaderValue(this.nodeManager.manager.options.client.username!, HoshimiDefaultOptions.client.username),
-            "User-Agent": toHeaderValue(this.rest.userAgent, HoshimiAgent) as UserAgent,
-        };
-
-        if (this.options.sessionId) {
-            headers["Session-Id"] = this.options.sessionId;
-            this.sessionId = this.options.sessionId;
-
-            this.nodeManager.manager.debug(
-                DebugLevels.Node,
-                `[Socket] -> [${this.id}]: The session id is present. | Session: ${this.options.sessionId} | Resuming: ${this.session.resuming}`,
-            );
+        const store: SessionStore | undefined = getSessionStore.call(this);
+        if (!store) {
+            openSocket.call(this, previous);
+            return;
         }
 
-        // A throw here — a malformed address, a header the cleaning could not save — would otherwise
-        // leave the state on `Connecting`, and every later attempt returns early on that, so the node
-        // would stay dead for the rest of the process instead of retrying.
-        try {
-            this.ws = new WebSocket(this.address, { headers: { ...headers } });
-        } catch (error) {
-            this.state = previous;
-            throw error;
-        }
+        this.ws = null;
 
-        this.ws.on("upgrade", onOpen.bind(this));
-        this.ws.on("message", onMessage.bind(this));
-        this.ws.on("error", onError.bind(this));
-        this.ws.on("close", onClose.bind(this));
-
-        this.nodeManager.manager.debug(
-            DebugLevels.Node,
-            `[Socket] -> [${this.id}]: Connecting to ${this.address} | State: ${this.state} | Session: ${this.sessionId} | Resumed: ${this.session.resuming} | Penalties: ${this.penalties} | Reconnects: ${this.retryAmount}`,
-        );
+        void connectStored.call(this, store, previous);
     }
 
     /**
@@ -548,6 +624,51 @@ export class Node {
 
     /**
      *
+     * Move every player to other nodes and take no new ones, for example before an update of the node.
+     * @returns {Promise<void>} Resolves when no player is left on the node.
+     * @throws {NodeManagerError} If there is no other node. The node keeps taking players then.
+     * @throws {NodeError} If some players could not be moved. They stay, and the node takes no new ones.
+     * @example
+     * ```ts
+     * const node = manager.nodeManager.get("node1");
+     * if (node) {
+     * 	await node.drain();
+     * 	node.destroy();
+     * }
+     * ```
+     */
+    public async drain(): Promise<void> {
+        const { manager } = this.nodeManager;
+
+        this.draining = true;
+
+        try {
+            this.nodeManager.getLeastUsed();
+        } catch (error) {
+            this.draining = false;
+            throw error;
+        }
+
+        const players: PlayerStructure[] = manager.playerManager.getByNode(this);
+
+        await settlePlayers(players, async (player): Promise<void> => {
+            if (player.destroyed || player.node !== this) return;
+
+            try {
+                await player.move(this.nodeManager.getLeastUsed());
+            } catch (error) {
+                manager.emit(EventNames.PlayerError, player, error);
+            }
+        });
+
+        const left: number = manager.playerManager.getByNode(this).length;
+        if (left) throw new NodeError({ message: `${left} player(s) could not be moved off the node.`, id: this.id });
+
+        manager.debug(DebugLevels.Node, `[Node] -> [Drain] The node: ${this.id} is empty.`);
+    }
+
+    /**
+     *
      * Disconnect the node from the websocket.
      * @param {NodeDisconnectInfo} [disconnect] The disconnect options for the node.
      * @returns {void}
@@ -564,17 +685,24 @@ export class Node {
         clearHeartbeatTimer.call(this);
 
         if (this.ws) {
-            this.ws.close(disconnect.code, disconnect.reason);
             this.ws.removeAllListeners();
+            // Closing a socket that is still connecting emits an error, which crashes the process unhandled.
+            this.ws.on("error", (error): void => {
+                this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+            });
+            this.ws.close(disconnect.code, disconnect.reason);
             this.ws = null;
         }
 
         this.state = State.Disconnected;
         this.retryAmount = this.options.retryAmount;
+        this.reconnectAttempts = 0;
+        this.breaker.reset();
         this.sessionId = null;
         this.session.resuming = false;
 
         if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+        this.reconnectTimeout = null;
 
         this.nodeManager.manager.emit(EventNames.NodeDisconnect, this);
     }
@@ -597,8 +725,12 @@ export class Node {
         clearHeartbeatTimer.call(this);
 
         if (this.ws) {
-            this.ws.close(destroy.code, destroy.reason);
             this.ws.removeAllListeners();
+            // Closing a socket that is still connecting emits an error, which crashes the process unhandled.
+            this.ws.on("error", (error): void => {
+                this.nodeManager.manager.emit(EventNames.NodeError, this, error);
+            });
+            this.ws.close(destroy.code, destroy.reason);
             this.ws = null;
         }
 
@@ -608,6 +740,9 @@ export class Node {
         this.session.resuming = false;
 
         if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout);
+        this.reconnectTimeout = null;
+
+        this.breaker.reset();
 
         this.nodeManager.manager.emit(EventNames.NodeDestroy, this, destroy);
         this.nodeManager.delete(this.id);
@@ -664,13 +799,14 @@ export class Node {
         this.state = State.Idle;
         this.sessionId = null;
 
-        const { retryAmount, retryDelay, retryDelayMax, retryBackoff } = this.options;
+        this.breaker.fail();
+
+        const { retryDelay, retryDelayMax, retryBackoff } = this.options;
 
         let delay: number = retryDelay;
         if (retryBackoff) {
-            // Grow the delay as retries are consumed (attempt is 0-based), capped at retryDelayMax.
-            const attempt: number = retryAmount - this.retryAmount;
-            const target: number = Math.min(retryDelay * 2 ** attempt, Math.max(retryDelayMax, retryDelay));
+            // Grow the delay as retries are consumed, capped at retryDelayMax.
+            const target: number = Math.min(retryDelay * 2 ** this.reconnectAttempts, Math.max(retryDelayMax, retryDelay));
             // Equal jitter: never below half the target, never above it, to de-sync a fleet dropping together.
             delay = Math.round(target / 2 + Math.random() * (target / 2));
         }
@@ -704,6 +840,7 @@ export class Node {
             }
 
             this.retryAmount--;
+            this.reconnectAttempts++;
             this.connect();
         }, delay);
     }

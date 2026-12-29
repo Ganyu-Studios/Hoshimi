@@ -115,10 +115,13 @@ export class FilterManager {
         const routed: boolean = typeof options.plugin !== "undefined" || options.top === true;
         const registration: FilterRegistration | null = FilterRegistry.resolve(name, this.player.node);
 
+        // A known filter can have no registration for this node, when the node lacks its plugin.
+        const isRegistered: boolean = registration !== null || (!routed && FilterRegistry.isKnown(name));
+
         // Registered filters are validated by default; an explicit envelope or an unknown name is taken
         // at face value, since the registry has nothing to say about either.
-        if (options.validate ?? (!routed && registration !== null)) {
-            if (registration) FilterRegistry.validate({ node: this.player.node, name });
+        if (options.validate ?? (!routed && isRegistered)) {
+            if (isRegistered) FilterRegistry.validate({ node: this.player.node, name });
             else if (!this.player.node.info?.filters?.some((filter): boolean => filter === String(name)))
                 throw new PlayerError(`The node ${this.player.node.id} does not advertise the filter '${String(name)}'.`);
         }

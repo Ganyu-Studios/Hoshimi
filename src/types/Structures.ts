@@ -3,6 +3,7 @@ import { NodeManager } from "../classes/node/Manager";
 import { Node } from "../classes/node/Node";
 import { Rest } from "../classes/node/Rest";
 import { FilterManager } from "../classes/player/filters/Manager";
+import { PlayerManager } from "../classes/player/Manager";
 import { Player } from "../classes/player/Player";
 import { PlayerVoiceState } from "../classes/player/Voice";
 import { Queue } from "../classes/queue/Queue";
@@ -42,6 +43,11 @@ export type LyricsManagerStructure = InferCustomStructure<LyricsManager, "Lyrics
 export type NodeManagerStructure = InferCustomStructure<NodeManager, "NodeManager">;
 
 /**
+ * The structure for the PlayerManager class.
+ */
+export type PlayerManagerStructure = InferCustomStructure<PlayerManager, "PlayerManager">;
+
+/**
  * The structure for the FilterManager class.
  */
 export type FilterManagerStructure = InferCustomStructure<FilterManager, "FilterManager">;
@@ -76,6 +82,7 @@ interface StructureFactories {
     Queue(...args: ConstructorParameters<typeof Queue>): QueueStructure;
     LyricsManager(...args: ConstructorParameters<typeof LyricsManager>): LyricsManagerStructure;
     NodeManager(...args: ConstructorParameters<typeof NodeManager>): NodeManagerStructure;
+    PlayerManager(...args: ConstructorParameters<typeof PlayerManager>): PlayerManagerStructure;
     FilterManager(...args: ConstructorParameters<typeof FilterManager>): FilterManagerStructure;
     Track(...args: ConstructorParameters<typeof Track>): TrackStructure;
     UnresolvedTrack(...args: ConstructorParameters<typeof UnresolvedTrack>): UnresolvedTrackStructure;
@@ -104,6 +111,9 @@ export const Structures: StructureFactories = {
     },
     NodeManager(...args): NodeManagerStructure {
         return new NodeManager(...args);
+    },
+    PlayerManager(...args): PlayerManagerStructure {
+        return new PlayerManager(...args);
     },
     FilterManager(...args): FilterManagerStructure {
         return new FilterManager(...args);

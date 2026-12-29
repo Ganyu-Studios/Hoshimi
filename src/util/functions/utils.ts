@@ -1,111 +1,7 @@
 import { MergeError } from "../../classes/Errors";
 import type { TrackRequester } from "../../classes/Track";
-import { DebugLevels, type DeepRequired, type RestOrArray } from "../../types/Manager";
-import { State } from "../../types/Node";
-import type { PlayerScope } from "../../types/Player";
-import type { UpdatePlayerInfo } from "../../types/Rest";
-import type { NodeStructure, PlayerStructure } from "../../types/Structures";
+import type { DeepRequired, RestOrArray } from "../../types/Manager";
 import type { PromiseWithResolvers } from "../../types/Utility";
-
-/**
- *
- * Get the session id when the node can take REST calls, logging the skipped action when it cannot.
- * @param {NodeStructure} this The node to check.
- * @param {string} action The name of the action that wants to run.
- * @returns {string | null} The session id, or null when there is no session or the node is not connected.
- */
-export function readySession(this: NodeStructure, action: string): string | null {
-    if (this.sessionId && this.state === State.Connected) return this.sessionId;
-
-    this.nodeManager.manager.debug(
-        DebugLevels.Rest,
-        `[Rest] -> [${this.id}]: Skipped ${action} because session is not ready. | Session: ${this.sessionId ?? "none"} | State: ${this.state}`,
-    );
-
-    return null;
-}
-
-/**
- *
- * Apply an incoming player update to the local player state.
- * @param {NodeStructure} node The node the update came from.
- * @param {Partial<UpdatePlayerInfo>} data The data to apply.
- * @returns {void}
- */
-export function updatePlayerState(node: NodeStructure, data: Partial<UpdatePlayerInfo>): void {
-    if (
-        typeof data === "object" &&
-        typeof data.playerOptions === "object" &&
-        typeof data.guildId === "string" &&
-        Object.keys(data.playerOptions).length > 0
-    ) {
-        const player: PlayerStructure | undefined = node.nodeManager.manager.getPlayer(data.guildId);
-        if (!player) return;
-
-        if (typeof data.playerOptions.voice === "object") player.voice.patch(data.playerOptions.voice);
-        if (typeof data.playerOptions.paused === "boolean") {
-            player.paused = data.playerOptions.paused;
-            player.playing = !data.playerOptions.paused;
-        }
-
-        if (typeof data.playerOptions.volume === "number") player.volume = data.playerOptions.volume;
-        if (typeof data.playerOptions.position === "number") {
-            player.lastPosition = data.playerOptions.position;
-            player.lastPositionUpdate = Date.now();
-        }
-
-        if (typeof data.playerOptions.filters === "object") {
-            Object.assign(player.filterManager.data, data.playerOptions.filters);
-        }
-    }
-}
-
-/**
- *
- * Whether a payload dispatched to this player should be dropped because the player is gone, or on
- * its way out.
- *
- * {@link PlayerStructure.destroy} unregisters the player only after awaiting the node, so both
- * Lavalink and the gateway keep delivering payloads for a player that is already tearing down: the
- * REST delete makes the track stop, and the resulting event lands while that request is still
- * pending. Handling it would advance and re-persist a queue that has just been thrown away.
- * @param {PlayerStructure} player The player the payload was dispatched to.
- * @param {PlayerScope} scope The subsystem handling the payload, for the debug line.
- * @returns {boolean} Whether the payload should be ignored.
- */
-export function isPlayerGone(player: PlayerStructure, scope: PlayerScope): boolean {
-    if (!player.destroyed) return false;
-
-    player.manager.debug(
-        DebugLevels.Player,
-        `[Player] -> [${scope}] Player for guild: ${player.guildId} is destroyed, skipping ${scope} handling.`,
-    );
-
-    return true;
-}
-
-/**
- *
- * Make a value safe to send as an HTTP header.
- * @description Node throws `ERR_INVALID_CHAR` for anything outside printable ASCII, and `Client-Name` carries the bot's name straight from Discord — an emoji or a non-latin script in it takes the whole connection down. Offending characters are dropped rather than transliterated, since the header is only ever read by a human in the node's logs.
- * @param {string} value The value to clean.
- * @param {string} fallback The value to use when nothing printable is left.
- * @returns {string} A value that will not be rejected as a header.
- */
-export function toHeaderValue(value: string, fallback: string): string {
-    const cleaned: string = value.replace(/[^\x20-\x7E]/g, "").trim();
-    return cleaned.length ? cleaned : fallback;
-}
-
-/**
- *
- * Check if the value is defined (not undefined or null).
- * @param {unknown} value
- * @returns {boolean} True if the value is defined, false otherwise.
- */
-export function isDefined(value: unknown): boolean {
-    return typeof value !== "undefined" && value !== null;
-}
 
 /**
  * Options for {@link stringify}.
@@ -192,8 +88,7 @@ export function stringify(input: unknown, options: StringifyOptions = {}): strin
 
             let out: object = value;
 
-            if (value instanceof Map) out = Array.from(value.entries());
-            else if (value instanceof Set) out = Array.from(value.values());
+            if (value instanceof Map || value instanceof Set) out = [...value];
             else if (value instanceof Error)
                 out = {
                     ...value,
@@ -397,4 +292,26 @@ export function createResolver<T>() {
     });
 
     return resolver;
+}
+
+/**
+ *
+ * Record that something happened now, and check whether it happened too often.
+ * @param {number[]} times When it happened before, oldest first. Updated in place, and emptied at the limit.
+ * @param {number} maxAmount The amount that reaches the limit. With 0 there is no limit.
+ * @param {number} threshold How long each time counts, in milliseconds.
+ * @returns {boolean} True when the limit was reached.
+ */
+export function reachesLimit(times: number[], maxAmount: number, threshold: number): boolean {
+    if (!maxAmount) return false;
+
+    const now: number = Date.now();
+    times.push(now);
+
+    while (now - times[0]! > threshold) times.shift();
+    if (times.length < maxAmount) return false;
+
+    times.length = 0;
+
+    return true;
 }

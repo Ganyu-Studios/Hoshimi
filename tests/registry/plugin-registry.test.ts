@@ -1,359 +1,136 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NodeError } from "../../src/classes/Errors";
 import { PluginCapabilities, PluginRegistry } from "../../src/registry/PluginRegistry";
+import { EventNames } from "../../src/types/Manager";
 import { PluginNames } from "../../src/types/Node";
 import { createRealManager, createRealNode } from "../helpers";
 
-function registerBuiltins(): void {
-    PluginRegistry.register([
-        { capability: PluginCapabilities.Lyrics, name: PluginNames.LavaLyrics },
-        { capability: PluginCapabilities.Lyrics, name: PluginNames.JavaLyrics },
-        { capability: PluginCapabilities.Lyrics, name: PluginNames.LavaSrc },
-        { capability: PluginCapabilities.ExtraSources, name: PluginNames.LavaSrc },
-        { capability: PluginCapabilities.ExtraSources, name: PluginNames.Jiosaavn },
-        { capability: PluginCapabilities.Filters, name: PluginNames.FilterPlugin },
-        { capability: PluginCapabilities.Dspx, name: PluginNames.LavaDspx },
-        { capability: PluginCapabilities.SponsorBlock, name: PluginNames.SponsorBlock },
-        { capability: PluginCapabilities.Youtube, name: PluginNames.Youtube },
-        { capability: PluginCapabilities.Search, name: PluginNames.LavaSearch },
-    ]);
-}
+const { Lyrics, ExtraSources, Filters, Dspx } = PluginCapabilities;
+
+// Read before any test changes the registry.
+const builtins = Object.fromEntries(Object.values(PluginCapabilities).map((name) => [name, PluginRegistry.getPluginsFor(name)]));
+
+beforeEach(() => {
+    PluginRegistry.clear();
+    PluginRegistry.register({ capability: Lyrics, name: PluginNames.LavaLyrics });
+});
 
 describe("PluginRegistry", () => {
-    beforeEach(() => {
-        PluginRegistry.clear();
-        registerBuiltins();
-    });
-
-    afterEach(() => {
-        PluginRegistry.clear();
-        registerBuiltins();
-    });
-
-    describe("register", () => {
-        it("registers a single plugin under a capability and returns its canonical name", () => {
-            const result = PluginRegistry.register({
-                capability: PluginCapabilities.Lyrics,
-                name: "lavasrc-fork-plugin",
-            });
-
-            expect(result).toEqual(["lavasrc-fork-plugin"]);
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics)).toContain("lavasrc-fork-plugin");
-        });
-
-        it("registers multiple plugins via rest arguments", () => {
-            const result = PluginRegistry.register(
-                { capability: PluginCapabilities.Lyrics, name: "fork-one-plugin" },
-                { capability: PluginCapabilities.ExtraSources, name: "fork-two-plugin" },
-            );
-
-            expect(result).toEqual(["fork-one-plugin", "fork-two-plugin"]);
-        });
-
-        it("registers multiple plugins via a single array argument", () => {
-            const result = PluginRegistry.register([
-                { capability: PluginCapabilities.Lyrics, name: "array-one-plugin" },
-                { capability: PluginCapabilities.Dspx, name: "array-two-plugin" },
-            ]);
-
-            expect(result).toEqual(["array-one-plugin", "array-two-plugin"]);
-            expect(PluginRegistry.hasCapability([{ name: "array-one-plugin" }], PluginCapabilities.Lyrics)).toBe(true);
-            expect(PluginRegistry.hasCapability([{ name: "array-two-plugin" }], PluginCapabilities.Dspx)).toBe(true);
-        });
-
-        it("ignores entries with empty capability or name strings", () => {
-            const result = PluginRegistry.register(
-                { capability: "", name: "ignored-plugin" },
-                { capability: PluginCapabilities.Lyrics, name: "" },
-                { capability: "   ", name: "   " },
-            );
-
-            expect(result).toEqual([]);
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics)).not.toContain("ignored-plugin");
-        });
-
-        it("treats lookups as case-insensitive while preserving canonical casing in listings", () => {
-            PluginRegistry.register({ capability: "CustomCapability", name: "Forked-Plugin" });
-
-            expect(PluginRegistry.hasCapability([{ name: "forked-plugin" }], "customcapability")).toBe(true);
-            expect(PluginRegistry.hasCapability([{ name: "FORKED-PLUGIN" }], "CUSTOMCAPABILITY")).toBe(true);
-            expect(PluginRegistry.getPlugins()).toContain("Forked-Plugin");
-        });
-
-        it("allows a single plugin to provide multiple capabilities", () => {
-            PluginRegistry.register(
-                { capability: PluginCapabilities.Lyrics, name: "multi-fork-plugin" },
-                { capability: PluginCapabilities.ExtraSources, name: "multi-fork-plugin" },
-            );
-
-            expect(PluginRegistry.getCapabilitiesOf("multi-fork-plugin").sort()).toEqual(["extra-sources", "lyrics"].sort());
-        });
-
-        it("does not duplicate canonical entries when the same plugin is registered twice", () => {
-            PluginRegistry.register(
-                { capability: PluginCapabilities.Lyrics, name: "twice-plugin" },
-                { capability: PluginCapabilities.Lyrics, name: "twice-plugin" },
-            );
-
-            const occurrences = PluginRegistry.getPlugins().filter((name): boolean => name === "twice-plugin").length;
-            expect(occurrences).toBe(1);
+    it("knows the plugins of each capability", () => {
+        expect(builtins).toEqual({
+            [Lyrics]: [PluginNames.LavaLyrics, PluginNames.JavaLyrics, PluginNames.LavaSrc],
+            [ExtraSources]: [PluginNames.LavaSrc, PluginNames.Jiosaavn],
+            [Filters]: [PluginNames.FilterPlugin],
+            [Dspx]: [PluginNames.LavaDspx],
+            [PluginCapabilities.SponsorBlock]: [PluginNames.SponsorBlock],
+            [PluginCapabilities.Youtube]: [PluginNames.Youtube],
+            [PluginCapabilities.Search]: [PluginNames.LavaSearch],
         });
     });
 
-    describe("unregister", () => {
-        it("removes a plugin from a single capability when specified", () => {
-            PluginRegistry.register(
-                { capability: PluginCapabilities.Lyrics, name: "scoped-plugin" },
-                { capability: PluginCapabilities.ExtraSources, name: "scoped-plugin" },
-            );
+    it("registers one or many plugins, skipping empty names", () => {
+        const one = { capability: Lyrics, name: "one" };
+        const two = { capability: ExtraSources, name: "two" };
 
-            PluginRegistry.unregister("scoped-plugin", PluginCapabilities.Lyrics);
+        expect(PluginRegistry.register(one, two)).toEqual(["one", "two"]);
+        expect(PluginRegistry.register([one, two])).toEqual(["one", "two"]);
+        expect(PluginRegistry.register({ capability: "", name: "x" }, { capability: Lyrics, name: "  " })).toEqual([]);
 
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics)).not.toContain("scoped-plugin");
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.ExtraSources)).toContain("scoped-plugin");
-            expect(PluginRegistry.getCapabilitiesOf("scoped-plugin")).toEqual(["extra-sources"]);
-        });
-
-        it("removes a plugin from every capability when capability is omitted", () => {
-            PluginRegistry.register(
-                { capability: PluginCapabilities.Lyrics, name: "bulk-plugin" },
-                { capability: PluginCapabilities.ExtraSources, name: "bulk-plugin" },
-            );
-
-            PluginRegistry.unregister("bulk-plugin");
-
-            expect(PluginRegistry.getCapabilitiesOf("bulk-plugin")).toEqual([]);
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics)).not.toContain("bulk-plugin");
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.ExtraSources)).not.toContain("bulk-plugin");
-            expect(PluginRegistry.getPlugins()).not.toContain("bulk-plugin");
-        });
-
-        it("is a no-op for unknown plugin names", () => {
-            expect(() => PluginRegistry.unregister("nonexistent-plugin")).not.toThrow();
-            expect(() => PluginRegistry.unregister("nonexistent-plugin", PluginCapabilities.Lyrics)).not.toThrow();
-        });
-
-        it("does not affect other plugins under the same capability", () => {
-            PluginRegistry.register({ capability: PluginCapabilities.Lyrics, name: "sibling-plugin" });
-
-            PluginRegistry.unregister("sibling-plugin", PluginCapabilities.Lyrics);
-
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics)).toContain(PluginNames.LavaLyrics);
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics)).toContain(PluginNames.JavaLyrics);
-        });
+        expect(PluginRegistry.getPluginsFor(Lyrics)).toEqual([PluginNames.LavaLyrics, "one"]);
+        expect(PluginRegistry.getPlugins()).toEqual([PluginNames.LavaLyrics, "one", "two"]);
     });
 
-    describe("hasCapability", () => {
-        it("returns true when at least one installed plugin provides the capability", () => {
-            expect(PluginRegistry.hasCapability([{ name: PluginNames.LavaLyrics }], PluginCapabilities.Lyrics)).toBe(true);
-        });
+    it("ignores the case of the names, but keeps it", () => {
+        PluginRegistry.register({ capability: "Custom", name: "My-Fork" });
 
-        it("returns false when no installed plugin provides the capability", () => {
-            expect(PluginRegistry.hasCapability([{ name: "unrelated-plugin" }], PluginCapabilities.Lyrics)).toBe(false);
-        });
-
-        it("returns false for an unregistered capability even if plugins are installed", () => {
-            expect(PluginRegistry.hasCapability([{ name: PluginNames.LavaLyrics }], "ghost-capability")).toBe(false);
-        });
-
-        it("recognizes a fork registered after the fact", () => {
-            expect(PluginRegistry.hasCapability([{ name: "fork-only-plugin" }], PluginCapabilities.Lyrics)).toBe(false);
-
-            PluginRegistry.register({ capability: PluginCapabilities.Lyrics, name: "fork-only-plugin" });
-
-            expect(PluginRegistry.hasCapability([{ name: "fork-only-plugin" }], PluginCapabilities.Lyrics)).toBe(true);
-        });
+        expect(PluginRegistry.hasCapability([{ name: "MY-FORK" }], "custom")).toBe(true);
+        expect(PluginRegistry.getPlugins()).toContain("My-Fork");
     });
 
-    describe("skip and restore validation", () => {
-        it("skipValidation(true) reports global skip via isValidationSkipped()", () => {
-            expect(PluginRegistry.isValidationSkipped()).toBe(false);
+    it("only finds a capability in the plugins that provide it", () => {
+        const installed = [{ name: "other" }, { name: PluginNames.LavaLyrics }];
 
-            PluginRegistry.skipValidation(true);
-
-            expect(PluginRegistry.isValidationSkipped()).toBe(true);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Lyrics)).toBe(true);
-        });
-
-        it("skipValidation(capability) only affects the given capability", () => {
-            PluginRegistry.skipValidation(PluginCapabilities.Filters);
-
-            expect(PluginRegistry.isValidationSkipped()).toBe(false);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Filters)).toBe(true);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Lyrics)).toBe(false);
-        });
-
-        it("skipValidation accepts an array of capabilities", () => {
-            PluginRegistry.skipValidation([PluginCapabilities.Lyrics, PluginCapabilities.Dspx]);
-
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Lyrics)).toBe(true);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Dspx)).toBe(true);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Filters)).toBe(false);
-        });
-
-        it("restoreValidation() with no argument clears every skip", () => {
-            PluginRegistry.skipValidation(true);
-            PluginRegistry.skipValidation([PluginCapabilities.Lyrics, PluginCapabilities.Dspx]);
-
-            PluginRegistry.restoreValidation();
-
-            expect(PluginRegistry.isValidationSkipped()).toBe(false);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Lyrics)).toBe(false);
-        });
-
-        it("restoreValidation(capability) only restores the given capability", () => {
-            PluginRegistry.skipValidation([PluginCapabilities.Lyrics, PluginCapabilities.Dspx]);
-
-            PluginRegistry.restoreValidation(PluginCapabilities.Lyrics);
-
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Lyrics)).toBe(false);
-            expect(PluginRegistry.isValidationSkipped(PluginCapabilities.Dspx)).toBe(true);
-        });
+        expect(PluginRegistry.hasCapability(installed, Lyrics)).toBe(true);
+        expect(PluginRegistry.hasCapability([{ name: "other" }], Lyrics)).toBe(false);
+        expect(PluginRegistry.hasCapability(installed, "ghost")).toBe(false);
     });
 
-    describe("validate", () => {
-        it("passes when a required capability is provided by an installed plugin", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v1" });
-            node.info = { plugins: [{ name: PluginNames.FilterPlugin }], filters: [], isNodelink: false } as never;
+    it("unregisters a plugin from one capability, or from all", () => {
+        PluginRegistry.register({ capability: Lyrics, name: "fork" }, { capability: ExtraSources, name: "fork" });
+        expect(PluginRegistry.getCapabilitiesOf("fork").sort()).toEqual([ExtraSources, Lyrics].sort());
 
-            expect(() => PluginRegistry.validate({ node: node as never, required: [PluginCapabilities.Filters] })).not.toThrow();
-        });
+        PluginRegistry.unregister("fork", Lyrics);
+        expect(PluginRegistry.getCapabilitiesOf("fork")).toEqual([ExtraSources]);
 
-        it("throws NodeError when a required capability is missing", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v2" });
-            node.info = { plugins: [{ name: PluginNames.LavaLyrics }], filters: [], isNodelink: false } as never;
+        PluginRegistry.unregister("fork");
+        PluginRegistry.unregister("ghost");
+        expect(PluginRegistry.getCapabilitiesOf("fork")).toEqual([]);
+        expect(PluginRegistry.getPlugins()).toEqual([PluginNames.LavaLyrics]);
 
-            expect(() => PluginRegistry.validate({ node: node as never, required: [PluginCapabilities.Filters] })).toThrow(NodeError);
-        });
-
-        it("passes when one of the `any` capabilities is present", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v3" });
-            node.info = { plugins: [{ name: PluginNames.JavaLyrics }], filters: [], isNodelink: false } as never;
-
-            expect(() =>
-                PluginRegistry.validate({
-                    node: node as never,
-                    any: [PluginCapabilities.Lyrics, PluginCapabilities.Filters],
-                }),
-            ).not.toThrow();
-        });
-
-        it("throws NodeError when none of the `any` capabilities are present", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v4" });
-            node.info = { plugins: [{ name: "unrelated-plugin" }], filters: [], isNodelink: false } as never;
-
-            expect(() =>
-                PluginRegistry.validate({
-                    node: node as never,
-                    any: [PluginCapabilities.Lyrics, PluginCapabilities.Filters],
-                }),
-            ).toThrow(NodeError);
-        });
-
-        it("throws NodeError when the node is not ready", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v5" });
-            node.info = null;
-
-            expect(() => PluginRegistry.validate({ node: node as never, required: [PluginCapabilities.Lyrics] })).toThrow(NodeError);
-        });
-
-        it("does not validate Nodelink nodes and emits a debug event", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v6" });
-            node.info = { plugins: [], filters: [], isNodelink: true } as never;
-            const debugSpy = vi.fn();
-            manager.on("debug", debugSpy);
-
-            expect(() => PluginRegistry.validate({ node: node as never, required: [PluginCapabilities.Filters] })).not.toThrow();
-            expect(debugSpy).toHaveBeenCalled();
-        });
-
-        it("recognizes a registered fork as satisfying the capability", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v7" });
-            node.info = { plugins: [{ name: "lavasrc-fork-plugin" }], filters: [], isNodelink: false } as never;
-
-            expect(() => PluginRegistry.validate({ node: node as never, any: [PluginCapabilities.Lyrics] })).toThrow(NodeError);
-
-            PluginRegistry.register({ capability: PluginCapabilities.Lyrics, name: "lavasrc-fork-plugin" });
-
-            expect(() => PluginRegistry.validate({ node: node as never, any: [PluginCapabilities.Lyrics] })).not.toThrow();
-        });
-
-        it("bypasses validation globally when skipValidation(true) is active", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v8" });
-            node.info = { plugins: [], filters: [], isNodelink: false } as never;
-            const debugSpy = vi.fn();
-            manager.on("debug", debugSpy);
-
-            PluginRegistry.skipValidation(true);
-
-            expect(() => PluginRegistry.validate({ node: node as never, required: [PluginCapabilities.Filters] })).not.toThrow();
-            expect(debugSpy).toHaveBeenCalled();
-        });
-
-        it("bypasses validation for individually-skipped capabilities", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v9" });
-            node.info = { plugins: [], filters: [], isNodelink: false } as never;
-
-            PluginRegistry.skipValidation(PluginCapabilities.Filters);
-
-            expect(() => PluginRegistry.validate({ node: node as never, required: [PluginCapabilities.Filters] })).not.toThrow();
-        });
-
-        it("still enforces non-skipped capabilities when only one is skipped", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v10" });
-            node.info = { plugins: [], filters: [], isNodelink: false } as never;
-
-            PluginRegistry.skipValidation(PluginCapabilities.Filters);
-
-            expect(() =>
-                PluginRegistry.validate({
-                    node: node as never,
-                    required: [PluginCapabilities.Filters, PluginCapabilities.Lyrics],
-                }),
-            ).toThrow(NodeError);
-        });
-
-        it("is a no-op when called without required or any", () => {
-            const manager = createRealManager();
-            const node = createRealNode(manager, { id: "node-v11" });
-            node.info = { plugins: [{ name: PluginNames.LavaLyrics }], filters: [], isNodelink: false } as never;
-
-            expect(() => PluginRegistry.validate({ node: node as never })).not.toThrow();
-        });
+        PluginRegistry.unregister(PluginNames.LavaLyrics, Lyrics);
+        expect(PluginRegistry.getPlugins()).toEqual([]);
     });
 
-    describe("built-in pre-registrations", () => {
-        it("registers LavaLyrics, JavaLyrics, and LavaSrc under Lyrics", () => {
-            const lyrics = PluginRegistry.getPluginsFor(PluginCapabilities.Lyrics);
+    it("skips and restores the validation of everything or of some capabilities", () => {
+        const skipped = () => [
+            PluginRegistry.isValidationSkipped(),
+            ...[Lyrics, Dspx].map((name) => PluginRegistry.isValidationSkipped(name)),
+        ];
 
-            expect(lyrics).toContain(PluginNames.LavaLyrics);
-            expect(lyrics).toContain(PluginNames.JavaLyrics);
-            expect(lyrics).toContain(PluginNames.LavaSrc);
-        });
+        PluginRegistry.skipValidation(Lyrics);
+        expect(skipped()).toEqual([false, true, false]);
 
-        it("registers LavaSrc under both Lyrics and ExtraSources", () => {
-            const capabilities = PluginRegistry.getCapabilitiesOf(PluginNames.LavaSrc);
+        PluginRegistry.skipValidation([Lyrics, Dspx]);
+        PluginRegistry.restoreValidation(Lyrics);
+        expect(skipped()).toEqual([false, false, true]);
 
-            expect(capabilities).toContain("lyrics");
-            expect(capabilities).toContain("extra-sources");
-        });
+        PluginRegistry.skipValidation(true);
+        expect(skipped()).toEqual([true, true, true]);
 
-        it("registers FilterPlugin under Filters", () => {
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Filters)).toContain(PluginNames.FilterPlugin);
-        });
+        PluginRegistry.restoreValidation();
+        expect(skipped()).toEqual([false, false, false]);
+    });
+});
 
-        it("registers LavaDspx under Dspx", () => {
-            expect(PluginRegistry.getPluginsFor(PluginCapabilities.Dspx)).toContain(PluginNames.LavaDspx);
-        });
+describe("PluginRegistry.validate", () => {
+    /** Validate a node with LavaLyrics only. */
+    const validate = (options: Partial<Parameters<typeof PluginRegistry.validate>[0]>, info: object | null = {}) => {
+        const manager = createRealManager();
+        const node = createRealNode(manager);
+        node.info = null;
+        if (info) node.info = { plugins: [{ name: PluginNames.LavaLyrics }], filters: [], isNodelink: false, ...info } as never;
+
+        const debug = vi.fn();
+        manager.on(EventNames.Debug, debug);
+        PluginRegistry.validate({ node, ...options });
+
+        return debug.mock.calls.length > 0;
+    };
+
+    it("needs every required capability, and one of any", () => {
+        validate({});
+        validate({ required: [Lyrics] });
+        validate({ any: [Filters, Lyrics] });
+
+        expect(() => validate({ required: [Lyrics, Filters] })).toThrow(NodeError);
+        expect(() => validate({ any: [Filters, Dspx] })).toThrow(NodeError);
+    });
+
+    it("needs a node that is ready", () => {
+        expect(() => validate({ required: [Lyrics] }, null)).toThrow(NodeError);
+    });
+
+    it("lets NodeLink through, and says so", () => {
+        expect(validate({ required: [Filters] }, { plugins: [], isNodelink: true })).toBe(true);
+    });
+
+    it("only checks what is not skipped", () => {
+        PluginRegistry.skipValidation(Filters);
+        validate({ required: [Filters, Lyrics] });
+        expect(validate({ required: [Filters] })).toBe(true);
+        expect(() => validate({ required: [Filters, Dspx] })).toThrow(NodeError);
+
+        PluginRegistry.skipValidation(true);
+        expect(validate({ required: [Filters, Dspx] })).toBe(true);
     });
 });

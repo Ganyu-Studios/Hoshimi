@@ -1,14 +1,14 @@
+import { PlayerError, ResolveError, RestError } from "../../classes/Errors";
+import type { TrackResolvableStructure } from "../../classes/Track";
 import { DebugLevels, DestroyReasons, EventNames } from "../../types/Manager";
+import { State } from "../../types/Node";
 import {
-    type LavalinkPlayerVoice,
     LoopMode,
-    type LyricsFoundEvent,
-    type LyricsLineEvent,
-    type LyricsNotFoundEvent,
     PlayerEventType,
     type PlayerJSON,
     PlayerScope,
     type PlayerUpdate,
+    type PlayOptions,
     type TrackEndEvent,
     TrackEndReason,
     type TrackExceptionEvent,
@@ -16,8 +16,36 @@ import {
     type TrackStuckEvent,
     type WebSocketClosedEvent,
 } from "../../types/Player";
+import { HttpStatusCodes } from "../../types/Rest";
 import type { NodeStructure, PlayerStructure, TrackStructure } from "../../types/Structures";
-import { isPlayerGone } from "../functions/utils";
+import { endedTracks, getPlayAttempt, isPlayerGone } from "../functions/player";
+import { TrackResolution } from "../functions/track";
+import { reachesLimit } from "../functions/utils";
+
+/**
+ * When the tracks of each player failed. Weakly held, so it goes with a destroyed player.
+ * @type {WeakMap<PlayerStructure, number[]>}
+ */
+const failures: WeakMap<PlayerStructure, number[]> = new WeakMap();
+
+/**
+ *
+ * Count a failed track of a player.
+ * @param {PlayerStructure} this The player whose track failed.
+ * @returns {boolean} True when too many tracks failed and the player has to stop.
+ */
+function hasFailedTooOften(this: PlayerStructure): boolean {
+    const { maxAmount, threshold } = this.manager.options.playerOptions.onError.limit;
+
+    const times: number[] = failures.get(this) ?? [];
+    failures.set(this, times);
+
+    if (!reachesLimit(times, maxAmount, threshold)) return false;
+
+    this.manager.debug(DebugLevels.Player, `[Player] -> [Error] Too many tracks failed for guild: ${this.guildId}`);
+
+    return true;
+}
 
 /**
  *
@@ -29,7 +57,12 @@ import { isPlayerGone } from "../functions/utils";
 async function addToHistory(this: PlayerStructure, track: TrackStructure | null): Promise<void> {
     if (!track) return;
 
-    if (this.queue.history.some((x): boolean => x.info.identifier === track.info.identifier && x.info.title === track.info.title)) return;
+    const index: number = this.queue.history.findIndex(
+        ({ info }): boolean => info.identifier === track.info.identifier && info.title === track.info.title,
+    );
+    if (index === 0) return;
+    // One that played again is the newest one again.
+    if (index > 0) this.queue.history.splice(index, 1);
 
     this.queue.history.unshift(track);
     if (this.queue.history.length > this.manager.options.queueOptions.maxHistory!)
@@ -47,12 +80,13 @@ async function addToHistory(this: PlayerStructure, track: TrackStructure | null)
  *
  * Emitted when a queue track ends.
  * @param {PlayerStructure} this The player that emitted the event.
+ * @param {boolean} repeat Whether the track loop plays the ended track again.
  * @returns {Promise<void>} Yeah, this is something weird but it works.
  */
-async function onEnd(this: PlayerStructure): Promise<void> {
+async function onEnd(this: PlayerStructure, repeat: boolean): Promise<void> {
     await addToHistory.call(this, this.queue.current);
 
-    if (this.loop === LoopMode.Track && this.queue.current) await this.queue.unshift(this.queue.current);
+    if (repeat && this.queue.current) await this.queue.unshift(this.queue.current);
     if (this.loop === LoopMode.Queue && this.queue.current) await this.queue.add(this.queue.current);
 
     // No shift here: play() is the sole place the queue advances (it shifts the next track into
@@ -77,7 +111,7 @@ async function onEnd(this: PlayerStructure): Promise<void> {
  * @param {string} step What the handler would have done, for the debug line.
  * @returns {Promise<boolean>} True when the handler has to step back.
  */
-async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
+export async function isTakenOver(this: PlayerStructure, expected: TrackStructure | null, step: string): Promise<boolean> {
     if (this.destroyed || this.queue.current !== expected) {
         this.manager.debug(
             DebugLevels.Player,
@@ -102,19 +136,145 @@ async function isTakenOver(this: PlayerStructure, expected: TrackStructure | nul
 }
 
 /**
+ * How many times in a row the node can fail to play a track before the player stops. It keeps a node that
+ * is not working from emptying the queue.
+ * @type {number}
+ */
+const MaxNodeFailures: number = 3;
+
+/**
+ *
+ * Leave the player with nothing playing, keeping the queue.
+ * @param {PlayerStructure} this The player.
+ * @returns {void}
+ */
+function setIdle(this: PlayerStructure): void {
+    this.playing = false;
+    this.paused = false;
+    this.queue.current = null;
+}
+
+/**
+ *
+ * Whether the node or the search answered that a track cannot be played. Without an answer, or from a node
+ * that forgot the session, nothing is known of the track.
+ * @param {unknown} error The error of the `play()`.
+ * @returns {boolean} True when the track is the one to blame.
+ */
+function isUnplayable(error: unknown): boolean {
+    if (error instanceof ResolveError) return true;
+    return error instanceof RestError && error.status !== HttpStatusCodes.NotFound;
+}
+
+/**
+ *
+ * Play the next track of the queue, passing over the ones that cannot be played.
+ * @param {PlayerStructure} this The player whose track ended.
+ * @param {Partial<PlayOptions>} [options={}] The options to play it with.
+ * @returns {Promise<boolean>} False when the queue ran out and nothing plays.
+ * @throws {Error} If the node was lost or did not answer, the player was destroyed or given another track, or only the save failed.
+ */
+async function playNext(this: PlayerStructure, options: Partial<PlayOptions> = {}): Promise<boolean> {
+    // A move may have just started the ended track again, which the next track has to replace.
+    let noReplace: boolean = !(await this.data.get("internal_nodeChange"));
+    let retried: TrackResolvableStructure | null = null;
+    let nodeFailures: number = 0;
+
+    while (retried || this.queue.size) {
+        const { node } = this;
+        const { sessionId } = node;
+        const next: TrackResolvableStructure = retried ?? this.queue.tracks[0]!;
+        const count: number = getPlayAttempt(this).count + 1;
+
+        const isReplaced = (): boolean => getPlayAttempt(this).count > count;
+
+        // Whatever is still current is over: it ended, or it could not be played.
+        if (this.queue.current && this.queue.current !== retried) endedTracks.add(this.queue.current);
+
+        try {
+            if (retried) await this.play({ ...options, noReplace, track: retried });
+            else await this.play({ ...options, noReplace });
+
+            return true;
+        } catch (error) {
+            // With the track accepted, it plays: only saving the queue failed.
+            if (this.destroyed || getPlayAttempt(this).isAccepted) throw error;
+
+            const isRefused: boolean = isUnplayable(error);
+            const isLost: boolean = this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId;
+
+            // Not current yet, so the move or the resume that follows would not continue it.
+            const isPending: boolean = !this.queue.current || endedTracks.has(this.queue.current);
+
+            // A request to a node that went away can fail before its socket closes, so a second one without an
+            // answer is not the fault of the track. Waiting here instead would hold the events that follow.
+            if (isReplaced() || isLost || (!isRefused && retried)) {
+                if (isPending) {
+                    if (!isReplaced()) setIdle.call(this);
+                    await this.queue.unshift(next);
+                }
+
+                throw error;
+            }
+
+            if (isRefused) {
+                this.manager.emit(EventNames.PlayerError, this, error);
+                this.manager.debug(
+                    DebugLevels.Player,
+                    `[Player] -> [Next] The track: ${next.info.title} could not be played for guild: ${this.guildId}`,
+                );
+
+                if (!(error instanceof ResolveError)) nodeFailures++;
+            }
+
+            if ((await isTakenOver.call(this, this.queue.current, "the next track")) || isReplaced()) {
+                if (!isRefused && isPending && !this.destroyed) await this.queue.unshift(next);
+                return true;
+            }
+
+            if (!isRefused) {
+                retried = next;
+                if (!isPending) retried = this.queue.current;
+
+                continue;
+            }
+        }
+
+        const isLimited: boolean = hasFailedTooOften.call(this);
+        if (isLimited && this.manager.options.playerOptions.onError.limit.destroy) {
+            await this.destroy({ reason: DestroyReasons.TrackError });
+            return true;
+        }
+
+        if (isLimited || nodeFailures >= MaxNodeFailures) {
+            setIdle.call(this);
+            await this.queue.utils.save();
+            return true;
+        }
+
+        retried = null;
+        // The node may have started the failed track before it refused it.
+        noReplace = false;
+    }
+
+    return false;
+}
+
+/**
  *
  * The queue end event.
  * @param {PlayerStructure} this The player that emitted the event.
  * @param {TrackStructure | null} track The track that ended.
  * @param {TrackEndEvent | TrackStuckEvent | TrackExceptionEvent} payload The payload of the event.
+ * @param {boolean} [isReported=false] Whether the end of the track was already emitted.
  * @returns {Promise<void>} Let's start a new queue!
  */
 async function queueEnd(
     this: PlayerStructure,
     track: TrackStructure | null,
     payload: TrackEndEvent | TrackStuckEvent | TrackExceptionEvent,
+    isReported: boolean = false,
 ): Promise<void> {
-    if (await this.data.get("internal_nodeChange")) return;
     if (await isTakenOver.call(this, track, "the queue end")) return;
 
     // The queue is over: the playing state goes first, before any other await. Anything that runs while
@@ -139,9 +299,13 @@ async function queueEnd(
     this.manager.debug(DebugLevels.Player, `[Queue] -> [Autoplay] Autoplay enabled: ${isAutoplayEnabled} | Guild: ${this.guildId}`);
 
     if (isAutoplayEnabled && typeof this.manager.options.queueOptions.autoplayFn === "function") {
-        await this.manager.options.queueOptions.autoplayFn(this, track);
+        try {
+            await this.manager.options.queueOptions.autoplayFn(this, track);
 
-        this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Autoplay function executed.");
+            this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Autoplay function executed.");
+        } catch (error) {
+            this.manager.emit(EventNames.PlayerError, this, error);
+        }
 
         // Autoplay seeds the queue; play() shifts the first track into current and plays it. Running
         // onEnd here first would shift one track in, and play()'s own shift would then skip past it —
@@ -152,11 +316,13 @@ async function queueEnd(
             // queued after it. After a stop or a destroy(), nothing plays.
             if (await isTakenOver.call(this, null, "the autoplay")) return;
 
-            if (payload.type === PlayerEventType.TrackEnd) this.manager.emit(EventNames.TrackEnd, this, track, payload);
+            if (payload.type === PlayerEventType.TrackEnd && !isReported) this.manager.emit(EventNames.TrackEnd, this, track, payload);
 
             this.manager.debug(DebugLevels.Player, "[Queue] -> [Autoplay] Track(s) queued from autoplay function.");
 
-            return this.play({ noReplace: true, paused: false });
+            if (await playNext.call(this, { paused: false })) return;
+
+            setIdle.call(this);
         }
     }
 
@@ -180,10 +346,8 @@ async function queueEnd(
 export async function trackStart(this: PlayerStructure, payload: TrackStartEvent): Promise<void> {
     if (isPlayerGone(this, PlayerScope.Start)) return;
 
-    if (!(await this.data.get("internal_nodeChange"))) {
-        this.paused = false;
-        this.playing = true;
-    }
+    // A track can start paused: `paused` was already set by the update that started it.
+    this.playing = !this.paused;
 
     if (this.queue.current) await this.queue.utils.save();
 
@@ -203,7 +367,10 @@ export async function trackStart(this: PlayerStructure, payload: TrackStartEvent
  */
 export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): Promise<void> {
     if (isPlayerGone(this, PlayerScope.End)) return;
-    if (await this.data.get("internal_nodeChange")) return;
+
+    // Before anything is awaited, so a move() from here on does not play the ended track again.
+    if (this.queue.current && payload.reason !== TrackEndReason.Replaced && payload.track?.encoded === this.queue.current.encoded)
+        endedTracks.add(this.queue.current);
 
     // Playback was stopped by onError.autoStop; swallow the trailing TrackEnd so the queue isn't advanced.
     if (await this.data.get("internal_errorStopped")) {
@@ -257,36 +424,53 @@ export async function trackEnd(this: PlayerStructure, payload: TrackEndEvent): P
         return;
     }
 
-    if (!this.queue.size && this.loop === LoopMode.Off) return queueEnd.call(this, current, payload);
+    // A stuck track is stopped by its handler, so only this flag tells it apart from a skip().
+    const isStuck: boolean = await this.data.delete("internal_stuck");
+    const isSkip: boolean = payload.reason === TrackEndReason.Stopped && !isStuck;
 
-    const reasons: TrackEndReason[] = [TrackEndReason.LoadFailed, TrackEndReason.Cleanup];
-    if (reasons.includes(payload.reason)) {
-        await onEnd.call(this);
+    if (!isSkip && !this.manager.options.playerOptions.autoSkip) {
+        this.playing = false;
+        this.paused = false;
+        this.queue.current = null;
 
-        if (!this.queue.current) return queueEnd.call(this, current, payload);
+        await addToHistory.call(this, current);
+        await this.queue.utils.save();
 
         this.manager.emit(EventNames.TrackEnd, this, current, payload);
-        this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
-
-        if (await isTakenOver.call(this, current, "the next track")) return;
-
-        await this.play({ noReplace: true });
+        this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${current.info.title} has ended and autoSkip is disabled.`);
 
         return;
     }
 
-    if (!this.queue.current) return queueEnd.call(this, current, payload);
+    let replacement: TrackResolvableStructure | null = null;
 
-    await onEnd.call(this);
+    if (isStuck || payload.reason === TrackEndReason.LoadFailed) {
+        try {
+            replacement = await this.manager.options.playerOptions.onError.replaceFn(this, current);
+        } catch (error) {
+            this.manager.emit(EventNames.PlayerError, this, error);
+        }
+
+        if (await isTakenOver.call(this, current, "the replacement")) return;
+        if (replacement) await this.queue.unshift(replacement);
+    }
+
+    const repeat: boolean = this.loop === LoopMode.Track && payload.reason !== TrackEndReason.Stopped && !replacement;
+
+    if (!this.queue.size && !repeat && this.loop !== LoopMode.Queue) return queueEnd.call(this, current, payload);
+
+    await onEnd.call(this, repeat);
 
     this.manager.emit(EventNames.TrackEnd, this, current, payload);
-    this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${this.queue.current?.info.title ?? "Unknown"} has ended.`);
+    this.manager.debug(DebugLevels.Player, `[Player] -> [End] The track: ${current.info.title} has ended.`);
 
     if (await isTakenOver.call(this, current, "the next track")) return;
+    if (await playNext.call(this)) return;
 
-    await this.play({ noReplace: true });
+    // Nothing left could be played, so the last track that did is the one that ends the queue.
+    this.queue.current = current;
 
-    return;
+    return queueEnd.call(this, current, payload, true);
 }
 
 /**
@@ -311,12 +495,28 @@ export async function trackStuck(this: PlayerStructure, payload: TrackStuckEvent
     // the stuck track is stopped, never the one that replaced it.
     if (this.queue.current?.encoded !== payload.track.encoded) return;
 
+    const { node } = this;
+    const { sessionId } = node;
+
     try {
-        await this.node.updatePlayer({
+        if (hasFailedTooOften.call(this)) {
+            if (this.manager.options.playerOptions.onError.limit.destroy) return this.destroy({ reason: DestroyReasons.TrackError });
+
+            return await this.stop({ destroy: false });
+        }
+
+        await this.data.set("internal_stuck", true);
+        await node.updatePlayer({
             guildId: this.guildId,
             playerOptions: { track: { encoded: null } },
         });
     } catch {
+        // The track was not stopped, so its end is not the one of a stuck track.
+        await this.data.delete("internal_stuck");
+
+        // The node was lost meanwhile: the move or the resume that follows continues the track.
+        if (this.node !== node || node.state !== State.Connected || node.sessionId !== sessionId) return;
+
         return queueEnd.call(this, this.queue.current, payload);
     }
 }
@@ -334,25 +534,23 @@ export async function trackError(this: PlayerStructure, payload: TrackExceptionE
     this.manager.emit(EventNames.TrackError, this, this.queue.current, payload);
     this.manager.debug(DebugLevels.Player, `[Player] -> [Error] The track: ${this.queue.current?.info.title ?? "Unknown"} has error.`);
 
-    const { autoDestroy, autoStop } = this.manager.options.playerOptions.onError;
+    const { autoDestroy, autoStop, limit } = this.manager.options.playerOptions.onError;
+    const isLimited: boolean = hasFailedTooOften.call(this);
 
     // With no action configured, the queue advances by default: Lavalink emits TrackEnd(loadFailed)
     // right after the exception and the trackEnd handler moves on to the next track.
-    if (autoDestroy) {
+    if (autoDestroy || (isLimited && limit.destroy)) {
         this.manager.debug(
             DebugLevels.Player,
-            `[Player] -> [Error] onError.autoDestroy is enabled, destroying player for guild: ${this.guildId}`,
+            `[Player] -> [Error] onError is set to destroy, destroying player for guild: ${this.guildId}`,
         );
 
         await this.destroy({ reason: DestroyReasons.TrackError });
         return;
     }
 
-    if (autoStop) {
-        this.manager.debug(
-            DebugLevels.Player,
-            `[Player] -> [Error] onError.autoStop is enabled, stopping playback for guild: ${this.guildId}`,
-        );
+    if (autoStop || isLimited) {
+        this.manager.debug(DebugLevels.Player, `[Player] -> [Error] onError is set to stop, stopping playback for guild: ${this.guildId}`);
 
         // Flag the upcoming TrackEnd(loadFailed) so it does not advance the queue.
         await this.data.set("internal_errorStopped", true);
@@ -375,8 +573,8 @@ export async function trackError(this: PlayerStructure, payload: TrackExceptionE
  * @returns {Promise<void>} Yeah, i don't know what to say here.
  */
 export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): Promise<void> {
-    const player: PlayerStructure | undefined = this.nodeManager.manager.getPlayer(payload.guildId);
-    if (!player) return;
+    const player: PlayerStructure | undefined = this.nodeManager.manager.playerManager.get(payload.guildId);
+    if (!player || player.node !== this) return;
 
     const oldPlayer: PlayerJSON = player.toJSON();
 
@@ -391,46 +589,141 @@ export async function playerUpdate(this: NodeStructure, payload: PlayerUpdate): 
         DebugLevels.Node,
         `[Player] -> [Update] Player updated: ${player.guildId} | Position: ${payload.state.position} | Ping: ${payload.state.ping} | Connected: ${payload.state.connected}`,
     );
+
+    await resolveNext(player);
 }
 
 /**
- * The lyrics found event.
- * @param {PlayerStructure} this The player that emitted the event.
- * @param {LyricsFoundEvent} payload The payload of the event.
- * @returns {Promise<void>} Yay! Let's sing along!
+ * The tracks that were resolved ahead of time, or failed to. They are not tried again.
+ * @type {WeakSet<TrackResolvableStructure>}
  */
-export async function lyricsFound(this: PlayerStructure, payload: LyricsFoundEvent): Promise<void> {
-    this.manager.emit(EventNames.LyricsFound, this, this.queue.current, payload);
+const triedTracks: WeakSet<TrackResolvableStructure> = new WeakSet();
+
+/**
+ *
+ * Resolve the next track of the queue when the current one is about to end.
+ * @param {PlayerStructure} player The player to check.
+ * @returns {Promise<void>}
+ */
+async function resolveNext(player: PlayerStructure): Promise<void> {
+    const { resolveAhead } = player.manager.options.queueOptions;
+    const { current, tracks } = player.queue;
+    const next: TrackResolvableStructure | undefined = tracks[0];
+
+    if (!resolveAhead || !current || current.info.isStream || player.loop === LoopMode.Track) return;
+    if (current.info.length - player.position > resolveAhead) return;
+    if (!next || !TrackResolution.isUnresolved(next) || triedTracks.has(next)) return;
+
+    triedTracks.add(next);
+
+    try {
+        const track: TrackStructure = await next.resolve(player);
+        if (player.destroyed || player.queue.tracks[0] !== next) return;
+
+        player.queue.tracks[0] = track;
+        await player.queue.utils.save();
+    } catch (error) {
+        player.manager.debug(DebugLevels.Player, `[Player] -> [Resolve] The next track could not be resolved ahead of time: ${error}`);
+    }
+}
+
+/**
+ * Where the position of a player stands still.
+ */
+interface StillPosition {
+    /**
+     * The track that is playing.
+     * @type {TrackStructure}
+     */
+    track: TrackStructure;
+    /**
+     * The last position the node reported.
+     * @type {number}
+     */
+    position: number;
+    /**
+     * When that position was first reported.
+     * @type {number}
+     */
+    since: number;
+    /**
+     * Whether the stall was already handled.
+     * @type {boolean}
+     */
+    handled: boolean;
+}
+
+/**
+ * The last position of each player that is being watched, only while it plays.
+ * @type {WeakMap<PlayerStructure, StillPosition>}
+ */
+const positions: WeakMap<PlayerStructure, StillPosition> = new WeakMap();
+
+/**
+ * Where each player was last played again after a stall.
+ * @type {WeakMap<PlayerStructure, Pick<StillPosition, "track" | "position">>}
+ */
+const recoveries: WeakMap<PlayerStructure, Pick<StillPosition, "track" | "position">> = new WeakMap();
+
+/**
+ *
+ * Emit `playerStalled` when the position stood still for too long, and recover when that is enabled.
+ * @param {PlayerStructure} this The player that was updated.
+ * @param {PlayerUpdate} payload The update the node sent.
+ * @returns {Promise<void>}
+ */
+export async function checkStall(this: PlayerStructure, payload: PlayerUpdate): Promise<void> {
+    const { threshold, recover } = this.manager.options.playerOptions.onStall;
+    const { position, connected } = payload.state;
+    const track: TrackStructure | null = this.queue.current;
+
+    if (!threshold || !track || track.info.isStream || !this.isPlaying() || !connected || this.destroyed) {
+        positions.delete(this);
+        return;
+    }
+
+    const last: StillPosition | undefined = positions.get(this);
+    if (last?.track !== track || last.position !== position) {
+        positions.set(this, { track, position, since: Date.now(), handled: false });
+        return;
+    }
+
+    if (last.handled || Date.now() - last.since < threshold) return;
+
+    last.handled = true;
+
+    this.manager.emit(EventNames.PlayerStalled, this, track, position);
     this.manager.debug(
         DebugLevels.Player,
-        `[Player] -> [Lyrics] The lyrics have been found: ${this.guildId} | Source: ${payload.lyrics.sourceName} | Provider: ${payload.lyrics.provider} | Lines: ${payload.lyrics.lines.length}`,
+        `[Player] -> [Stall] The track: ${track.info.title} stalled at ${position} for: ${this.guildId}`,
     );
+
+    if (!recover || (await isTakenOver.call(this, track, "the stall recovery"))) return;
+
+    const previous: Pick<StillPosition, "track" | "position"> | undefined = recoveries.get(this);
+    if (previous?.track === track && previous.position === position) {
+        await this.node.stopPlayer(this.guildId);
+        return;
+    }
+
+    recoveries.set(this, { track, position });
+    positions.delete(this);
+
+    await this.play({ track, position });
 }
 
 /**
- * The lyrics line event.
- * @param {PlayerStructure} this The player that emitted the event.
- * @param {LyricsLineEvent} payload The payload of the event.
- * @returns {Promise<void>} Let's be honest, you don't care about this.
+ * The Discord voice close codes that joining again fixes: session no longer valid, session timeout and
+ * voice server crashed. After the others Discord asks not to reconnect, or the same error would repeat.
+ * @type {readonly number[]}
  */
-export async function lyricsLine(this: PlayerStructure, payload: LyricsLineEvent): Promise<void> {
-    this.manager.emit(EventNames.LyricsLine, this, this.queue.current, payload);
-    this.manager.debug(
-        DebugLevels.Player,
-        `[Player] -> [Lyrics] The lyrics line has been found: ${this.guildId} | Line ${payload.lineIndex}: ${payload.line.line}`,
-    );
-}
+const RecoverableVoiceCodes: readonly number[] = [4006, 4009, 4015];
 
 /**
- * The lyrics not found event.
- * @param {PlayerStructure} this The player that emitted the event.
- * @param {LyricsNotFoundEvent} payload The payload of the event.
- * @returns {Promise<void>} Awww, no lyrics? That's sad.
+ * When each player tried to recover its voice connection.
+ * @type {WeakMap<PlayerStructure, number[]>}
  */
-export async function lyricsNotFound(this: PlayerStructure, payload: LyricsNotFoundEvent): Promise<void> {
-    this.manager.emit(EventNames.LyricsNotFound, this, this.queue.current, payload);
-    this.manager.debug(DebugLevels.Player, `[Player] -> [Lyrics] The lyrics were not found: ${this.guildId}`);
-}
+const voiceAttempts: WeakMap<PlayerStructure, number[]> = new WeakMap();
 
 /**
  * The websocket closed event.
@@ -444,61 +737,28 @@ export async function socketClosed(this: PlayerStructure, payload: WebSocketClos
         DebugLevels.Player,
         `[Player] -> [Socket] The socket has closed: ${this.guildId} | Code: ${payload.code} | Reason: ${payload.reason} | ByRemote: ${payload.byRemote}`,
     );
-}
 
-/**
- *
- * Resumes players by library. The default handler for {@link NodeSessionOptions.byLibrary}; exported
- * so a custom `resumeFn` can reuse or wrap it.
- * @param {NodeStructure} node The node that is resuming the players.
- * @param {PlayerStructure[]} players The players to be resumed.
- * @returns {Promise<void>}
- */
-export async function resumeByLibrary(node: NodeStructure, players: PlayerStructure[]): Promise<void> {
-    node.nodeManager.manager.debug(DebugLevels.Node, `[Socket] -> [${node.id}]: Resuming session by library...`);
+    const { maxAmount, threshold } = this.manager.options.playerOptions.onDisconnect.voiceRecovery;
+    if (!maxAmount || !RecoverableVoiceCodes.includes(payload.code) || this.destroyed) return;
 
-    for (const player of players) {
-        if (await player.data.get("internal_nodeChange")) continue;
-        try {
-            if (!player.isPlaying() && !player.queue.totalSize) {
-                node.nodeManager.manager.debug(
-                    DebugLevels.Node,
-                    `[Player] -> [Resume] Destroyed player for guild ${player.guildId} due to empty queue.`,
-                );
-                await player.destroy();
-                continue;
-            }
+    // Cleared when the bot leaves, is kicked or loses its channel: none of those is undone here.
+    if (!this.voiceId) return;
 
-            const track: TrackStructure | null = player.queue.current;
+    const times: number[] = voiceAttempts.get(this) ?? [];
+    voiceAttempts.set(this, times);
 
-            const voice: LavalinkPlayerVoice | null = player.voice.toNode();
-            if (!voice) {
-                node.nodeManager.manager.debug(
-                    DebugLevels.Node,
-                    `[Player] -> [Resume] Skipping guild ${player.guildId} because voice data is incomplete.`,
-                );
-
-                continue;
-            }
-
-            await player.updatePlayer({ playerOptions: { voice } });
-            await player.connect();
-            await player.queue.utils.sync({ override: false, syncCurrent: true });
-
-            if (track)
-                await player.play({
-                    track,
-                    noReplace: false,
-                    position: player.lastPosition,
-                    paused: player.paused,
-                });
-        } catch (error) {
-            node.nodeManager.manager.emit(EventNames.NodeError, node, error);
-        }
-
-        node.nodeManager.manager.debug(
-            DebugLevels.Node,
-            `[Player] -> [Resume] Resumed player for guild ${player.guildId} using the library.`,
+    if (reachesLimit(times, maxAmount + 1, threshold)) {
+        this.manager.emit(
+            EventNames.PlayerError,
+            this,
+            new PlayerError(`The voice connection could not be recovered after ${maxAmount} attempts. Close code: ${payload.code}`),
         );
+        return;
+    }
+
+    try {
+        await this.voice.setState();
+    } catch (error) {
+        this.manager.emit(EventNames.PlayerError, this, error);
     }
 }

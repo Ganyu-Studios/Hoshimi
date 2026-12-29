@@ -4,7 +4,7 @@ import { AudioOutput } from "../types/Filters";
 import { type DefaultHoshimiOptions, SearchSources } from "../types/Manager";
 import { NodeSortTypes, type UserAgent } from "../types/Node";
 import { LoopMode } from "../types/Player";
-import { resumeByLibrary } from "./events/player";
+import { resumeByLibrary } from "./events/resume";
 import { autoplayFn } from "./functions/autoplay";
 import { requesterFn } from "./functions/utils";
 
@@ -91,8 +91,22 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
     nodes: [{ host: "localhost", port: 2333, password: "youshallnotpass" }],
     sendPayload: () => {},
     defaultSearchSource: SearchSources.Youtube,
+    onMetric: () => {},
+    urlFilter: {
+        allow: [],
+        block: [],
+    },
+    searchCache: {
+        ttl: 0,
+        maxSize: 100,
+        storage: undefined,
+    },
     restOptions: {
         restTimeout: 10000,
+        retry: {
+            maxAmount: 0,
+            delay: 250,
+        },
     },
     nodeOptions: {
         userAgent: HoshimiAgent,
@@ -102,13 +116,19 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
             timeout: 60,
             byLibrary: false,
             resumeFn: resumeByLibrary,
+            store: undefined,
         },
         moveOptions: {
             filterBy: NodeSortTypes.Penalties,
             move: false,
+            recover: false,
         },
         heartbeatOptions: {
             interval: 30000,
+        },
+        breaker: {
+            maxAmount: 0,
+            delay: 30000,
         },
     },
     queueOptions: {
@@ -118,16 +138,32 @@ export const HoshimiDefaultOptions: Readonly<DefaultHoshimiOptions> = Object.fre
         storage: undefined,
         maxHistory: 25,
         autoPlay: false,
+        resolveAhead: 0,
     },
     playerOptions: {
         requesterFn,
+        autoSkip: true,
         onDisconnect: {
             autoDestroy: false,
             autoReconnect: false,
+            voiceRecovery: {
+                maxAmount: 0,
+                threshold: 60000,
+            },
         },
         onError: {
             autoDestroy: false,
             autoStop: false,
+            limit: {
+                maxAmount: 0,
+                threshold: 60000,
+                destroy: false,
+            },
+            replaceFn: () => null,
+        },
+        onStall: {
+            threshold: 0,
+            recover: false,
         },
     },
     client: {

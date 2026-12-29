@@ -465,6 +465,30 @@ export interface HoshimiRestOptions {
      * @default 10000
      */
     restTimeout?: number;
+    /**
+     * Repeats requests that failed because the node was busy or unreachable.
+     * @type {RestRetryOptions | undefined}
+     */
+    retry?: RestRetryOptions;
+}
+
+/**
+ * The options for repeating failed requests. Only reads and deletions are repeated: a player update that
+ * timed out may have been applied, and sending it again could start a song twice.
+ */
+export interface RestRetryOptions {
+    /**
+     * The amount of times a request is repeated, 10 at most. Set to 0 to disable.
+     * @type {number | undefined}
+     * @default 0
+     */
+    maxAmount?: number;
+    /**
+     * The delay before the first repetition in milliseconds. It doubles each time, up to 10 seconds, with jitter.
+     * @type {number | undefined}
+     * @default 250
+     */
+    delay?: number;
 }
 
 /**

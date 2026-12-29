@@ -1,15 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 import { ResolveError } from "../../src/classes/Errors";
 import { Track, UnresolvedTrack } from "../../src/classes/Track";
-import { LoadType, SourceNames, State } from "../../src/types/Node";
+import { LoadType, SourceNames } from "../../src/types/Node";
 import { createMockTrackData, createRealManager, createRealNode, createRealPlayer } from "../helpers";
 
+/** A player on a node that gives the same answer to every request. */
+const setup = (answer: unknown = null) => {
+    const manager = createRealManager();
+    const node = createRealNode(manager);
+    const request = vi.mocked(node.rest.request).mockResolvedValue(answer);
+    return { player: createRealPlayer(manager), request };
+};
+
+const unresolved = (info: object, encoded?: string) => new UnresolvedTrack({ info, encoded } as never, { id: "1" } as never);
+
+const found = (...infos: object[]) => ({
+    loadType: LoadType.Search,
+    data: infos.map((info) => createMockTrackData({ info: { title: "Other", author: "Other", length: 60_000, ...info } })),
+});
+
 describe("Track", () => {
-    it("throws ResolveError when constructing Track with null", () => {
+    it("needs the data of a track", () => {
         expect(() => new Track(null, {})).toThrow(ResolveError);
     });
 
-    it("builds hyperlink in embeddable and non-embeddable formats", () => {
+    it("builds a link, with or without an embed", () => {
         const track = new Track(createMockTrackData() as never, {});
 
         expect(track.toHyperlink()).toBe("[Track Title](https://example.com/track)");
@@ -18,194 +33,79 @@ describe("Track", () => {
 });
 
 describe("UnresolvedTrack", () => {
-    it("throws ResolveError when resolving without player", async () => {
-        const unresolved = new UnresolvedTrack({ info: { title: "My Song" } } as never, { id: "u1" } as never);
+    it.each([
+        ["the encoded track", { title: "Song", uri: "https://example.com" }, "abc", { encodedTrack: "abc" }],
+        ["the link", { title: "Song", uri: "https://example.com/a" }, undefined, { identifier: "https://example.com/a" }],
+        [
+            "a search in its source",
+            { title: "Song", author: "Artist", sourceName: SourceNames.Spotify },
+            undefined,
+            { identifier: "spsearch:Song by Artist" },
+        ],
+        [
+            "a search in the default source when its own has none",
+            { title: "Song", sourceName: SourceNames.Twitch },
+            undefined,
+            { identifier: "ytsearch:Song" },
+        ],
+    ])("resolves with %s", async (_, info, encoded, params) => {
+        const answer = found({ identifier: "found" });
+        const { player, request } = setup(encoded ? answer.data[0] : answer);
+        const track = await unresolved(info, encoded).resolve(player);
 
-        await expect(unresolved.resolve(undefined as never)).rejects.toThrow(ResolveError);
-    });
-
-    it("resolves using node.decode.single when encoded is present", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
-
-        const decodedTrack = createMockTrackData({ encoded: "decoded" });
-
-        const requestSpy = vi.mocked(node.rest.request);
-        requestSpy.mockResolvedValue(decodedTrack);
-
-        const player = createRealPlayer(manager);
-
-        const requester = { id: "req-1" };
-        const unresolved = new UnresolvedTrack({ encoded: "encoded-value", info: { title: "My Song" } } as never, requester as never);
-
-        const result = await unresolved.resolve(player as never);
-
-        expect(requestSpy).toHaveBeenCalled();
-        expect(result).toBeDefined();
-    });
-
-    it("throws ResolveError when URI resolution returns no tracks", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
-
-        vi.mocked(node.rest.request).mockResolvedValue({ data: [], loadType: LoadType.Empty } as never);
-
-        const player = createRealPlayer(manager);
-
-        const unresolved = new UnresolvedTrack(
-            {
-                info: { title: "My Song", uri: "https://example.com/source" },
-            } as never,
-            { id: "req-2" } as never,
-        );
-
-        await expect(unresolved.resolve(player as never)).rejects.toThrow(ResolveError);
-    });
-
-    it("resolves through search query using default source when sourceName is excluded", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
-
-        const foundTrack = createMockTrackData({ info: { identifier: "found-id", title: "Found", author: "Other" } });
-
-        vi.mocked(node.rest.request).mockResolvedValue({ data: [foundTrack], loadType: LoadType.Search } as never);
-
-        const player = createRealPlayer(manager);
-
-        const requester = { id: "req-3" };
-        const unresolved = new UnresolvedTrack(
-            {
-                info: {
-                    title: "Need Resolve",
-                    author: "Artist Name",
-                    sourceName: SourceNames.Twitch,
-                },
-            } as never,
-            requester as never,
-        );
-
-        const result = await unresolved.resolve(player as never);
-
-        expect(result).toBeDefined();
+        expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ params }));
+        expect(track.info.identifier).toBe("found");
+        expect(track.requester).toEqual({ id: "1" });
     });
 
     it.each([
-        ["the ISRC", { isrc: "ISRC1" }, "isrc"],
-        ["the author", { author: "Artist" }, "author"],
+        ["the ISRC", { isrc: "ISRC1", author: "Artist" }, "isrc"],
+        ["the author", { author: "Artist", length: 200_000 }, "author"],
+        ["the title", { title: "Same", author: "Nobody" }, "title"],
         ["the duration", { length: 200_000 }, "length"],
-    ])("prefers a search result matching %s over the first one", async (_, info, expected) => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
-
-        const first = createMockTrackData({
-            info: { identifier: "first", title: "Cover", author: "Someone", isrc: "NOPE", length: 90_000 },
-        });
-        const byIsrc = createMockTrackData({
-            info: { identifier: "isrc", title: "Other", author: "Other", isrc: "ISRC1", length: 60_000 },
-        });
-        const byAuthor = createMockTrackData({ info: { identifier: "author", title: "Other", author: "Artist", length: 60_000 } });
-        const byLength = createMockTrackData({ info: { identifier: "length", title: "Other", author: "Other", length: 200_500 } });
-
-        vi.mocked(node.rest.request).mockResolvedValue({ data: [first, byIsrc, byAuthor, byLength], loadType: LoadType.Search } as never);
-
-        const player = createRealPlayer(manager);
-        const unresolved = new UnresolvedTrack({ info: { title: "Song", ...info } } as never, { id: "req" } as never);
-
-        const result = await unresolved.resolve(player as never);
-
-        expect(result.info.identifier).toBe(expected);
-    });
-
-    it("falls back to the first search result when nothing matches", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
-
-        const first = createMockTrackData({ info: { identifier: "first", title: "Cover", author: "Someone" } });
-        vi.mocked(node.rest.request).mockResolvedValue({ data: [first], loadType: LoadType.Search } as never);
-
-        const player = createRealPlayer(manager);
-        const unresolved = new UnresolvedTrack(
-            { info: { title: "Song", author: "Artist", isrc: "ISRC1" } } as never,
-            { id: "req" } as never,
+        ["nothing, taking the first one", { author: "Nobody", isrc: "NOPE", length: 1 }, "first"],
+    ])("prefers a search result by %s", async (_, info, expected) => {
+        const { player } = setup(
+            found(
+                { identifier: "first", length: 90_000 },
+                { identifier: "length", length: 200_500 },
+                { identifier: "title", title: "Same" },
+                { identifier: "author", author: "artist - Topic" },
+                { identifier: "isrc", isrc: "ISRC1" },
+            ),
         );
 
-        const result = await unresolved.resolve(player as never);
-
-        expect(result.info.identifier).toBe("first");
+        expect((await unresolved({ title: "Song", ...info }).resolve(player)).info.identifier).toBe(expected);
     });
 
-    it("throws ResolveError when unresolved track lacks resolvable properties", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
+    it("throws when it has nothing to search, no requester or no player, and when nothing is found", async () => {
+        const { player } = setup({ loadType: LoadType.Empty, data: {} });
+        const anonymous = unresolved({ title: "Song" });
+        anonymous.requester = null as never;
 
-        vi.mocked(node.rest.request).mockResolvedValue(null);
-
-        const player = createRealPlayer(manager);
-
-        const unresolved = new UnresolvedTrack(
-            {
-                info: {
-                    title: "",
-                },
-            } as never,
-            { id: "req-4" } as never,
-        );
-
-        await expect(unresolved.resolve(player as never)).rejects.toThrow(ResolveError);
-    });
-
-    it("throws ResolveError when requester is missing", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager, { id: "node-1" });
-        node.state = State.Connected;
-
-        const player = createRealPlayer(manager);
-
-        const unresolved = new UnresolvedTrack(
-            {
-                info: {
-                    title: "Need requester",
-                },
-            } as never,
-            { id: "req-5" } as never,
-        );
-
-        unresolved.requester = null as never;
-
-        await expect(unresolved.resolve(player as never)).rejects.toThrow(ResolveError);
+        await expect(unresolved({ title: "" }).resolve(player)).rejects.toThrow("missing required properties");
+        await expect(anonymous.resolve(player)).rejects.toThrow(ResolveError);
+        await expect(unresolved({ title: "Song" }).resolve(undefined as never)).rejects.toThrow("Player is not defined");
+        await expect(unresolved({ title: "Song", uri: "https://example.com" }).resolve(player)).rejects.toThrow("from URI");
+        await expect(unresolved({ title: "Song" }).resolve(player)).rejects.toThrow("from search query");
     });
 });
 
-describe("TrackResolution", () => {
-    it("builds a raw node track as it is, without decoding it again", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager);
-        const player = createRealPlayer(manager);
-
-        const raw = createMockTrackData({ info: { identifier: "raw", title: "Raw" } });
-        const built = await player.queue.utils.build(raw as never);
+describe("queue.utils.build", () => {
+    it("builds a complete track of the node without asking for it again", async () => {
+        const { player, request } = setup();
+        const built = await player.queue.utils.build(createMockTrackData({ info: { identifier: "raw" } }) as never);
 
         expect(built).toBeInstanceOf(Track);
         expect(built?.info.identifier).toBe("raw");
-        expect(node.rest.request).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
     });
 
-    it("still resolves a partial object with an encoded track through the node", async () => {
-        const manager = createRealManager();
-        const node = createRealNode(manager);
-        const player = createRealPlayer(manager);
-
-        vi.mocked(node.rest.request).mockResolvedValue(createMockTrackData({ info: { identifier: "decoded" } }) as never);
-
-        const built = await player.queue.utils.build({ encoded: "encoded-track", info: { title: "Only a title" } } as never);
+    it("decodes an encoded track with incomplete info", async () => {
+        const { player, request } = setup(createMockTrackData({ info: { identifier: "decoded" } }));
+        const built = await player.queue.utils.build({ encoded: "abc", info: { title: "Only a title" } } as never);
 
         expect(built?.info.identifier).toBe("decoded");
-        expect(vi.mocked(node.rest.request).mock.calls.some(([options]) => options.endpoint.includes("decodetrack"))).toBe(true);
+        expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ endpoint: "/decodetrack" }));
     });
 });

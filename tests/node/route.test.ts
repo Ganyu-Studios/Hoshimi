@@ -1,5 +1,5 @@
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
-import { createRoute } from "../src/classes/node/Route";
+import { createRoute } from "../../src/classes/node/Route";
 import type {
     LavalinkPlayer,
     LavalinkRawRoutes,
@@ -9,11 +9,11 @@ import type {
     RestOptions,
     RouteArgs,
     RouteQueryArgs,
-} from "../src/index";
-import { HttpMethods } from "../src/index";
+} from "../../src/index";
+import { HttpMethods } from "../../src/index";
 
 // Same thing a plugin author would write in their project: `declare module "hoshimi"`.
-declare module "../src/index" {
+declare module "../../src/index" {
     interface LavalinkRoutes {
         loadsearch: {
             get(args: RouteQueryArgs<{ query: string; types?: string }>): Promise<{ tracks: string[] } | null>;
