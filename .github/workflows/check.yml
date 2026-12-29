@@ -82,6 +82,7 @@ jobs:
                   GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
                   HUSKY: 0
 
+            # Not on `release`: `lib` is synced to the same commit afterwards, and a commit can only have one preview.
             - name: Publish in pkg.pr.new
               run: pnpx pkg-pr-new publish
-              if: github.repository == 'Ganyu-Studios/Hoshimi'
+              if: github.repository == 'Ganyu-Studios/Hoshimi' && github.ref != 'refs/heads/release'
