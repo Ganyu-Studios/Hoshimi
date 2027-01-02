@@ -468,6 +468,7 @@ Hoshimi powers these bots:
     - **[Miyu](https://ptb.discord.com/oauth2/authorize?client_id=1277180179273482280)**: by [Kenver](https://github.com/Kenver123)
     - **[GoTTY](https://discord.com/oauth2/authorize?client_id=1352131392993230869)**: by [Void](https://github.com/voidemx)
     - **[Flixo](https://discord.com/oauth2/authorize?client_id=1380994881731952741&permissions=7107797346413761&integration_type=0&scope=bot)**: by [Ansh](https://github.com/titanxdevz)
+    - **[Ivy](https://github.com/aeroxdevs/ivy/)**: by [Aerox](https://github.com/aeroxdevs/ivy/)
 
 ## 📝 Additional Notes
 
